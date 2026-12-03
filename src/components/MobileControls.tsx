@@ -17,7 +17,7 @@ interface MobileControlsProps {
   onQuickSummonShadow: () => void;
 }
 
-export const MobileControls: React.FC<MobileControlsProps> = ({
+const MobileControlsInner: React.FC<MobileControlsProps> = ({
   hud,
   onMove,
   onSprint,
@@ -313,3 +313,5 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     </div>
   );
 };
+
+export const MobileControls = React.memo(MobileControlsInner);

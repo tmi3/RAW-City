@@ -59,11 +59,9 @@ interface AirStreak {
 }
 
 interface AmbientMote {
-  mesh: THREE.Mesh;
   relPos: THREE.Vector3;
   phase: number;
   speed: number;
-  baseScale: number;
 }
 
 interface DebrisChunk {
@@ -114,6 +112,8 @@ export class CombatVfxSystem {
   private readonly dustPuffs: DustPuff[] = [];
   private readonly airStreaks: AirStreak[] = [];
   private readonly ambientMotes: AmbientMote[] = [];
+  private ambientPoints!: THREE.Points;
+  private ambientPosAttr!: THREE.BufferAttribute;
   private readonly debrisChunks: DebrisChunk[] = [];
   private readonly shadowTendrils: ShadowTendril[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
@@ -294,34 +294,41 @@ export class CombatVfxSystem {
       });
     }
 
-    // Floating sunlit dust motes orbiting around the hero
-    const moteGeo = new THREE.OctahedronGeometry(0.017, 0);
-    this.geometries.push(moteGeo);
-    for (let i = 0; i < 26; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? 0xffefc9 : 0xf6eedb,
-        transparent: true,
-        opacity: 0.32,
-        depthWrite: false,
-      });
-      this.materials.push(mat);
-      const mesh = new THREE.Mesh(moteGeo, mat);
-      const ang = (i / 26) * Math.PI * 2;
+    // Floating sunlit dust motes orbiting around the hero (batched into 1 Points draw call)
+    const moteCount = 26;
+    const motePositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      const ang = (i / moteCount) * Math.PI * 2;
       const rad = 1.2 + (i % 7) * 0.75;
       const relPos = new THREE.Vector3(
         Math.cos(ang) * rad,
         0.4 + (i % 5) * 0.42,
         Math.sin(ang) * rad,
       );
-      this.root.add(mesh);
+      motePositions[i * 3] = relPos.x;
+      motePositions[i * 3 + 1] = relPos.y;
+      motePositions[i * 3 + 2] = relPos.z;
       this.ambientMotes.push({
-        mesh,
         relPos,
         phase: i * 0.9,
         speed: 0.45 + (i % 4) * 0.16,
-        baseScale: 0.65 + (i % 3) * 0.32,
       });
     }
+    const moteGeo = new THREE.BufferGeometry();
+    this.ambientPosAttr = new THREE.BufferAttribute(motePositions, 3);
+    moteGeo.setAttribute('position', this.ambientPosAttr);
+    this.geometries.push(moteGeo);
+    const moteMat = new THREE.PointsMaterial({
+      color: 0xffefc9,
+      size: 0.085,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.materials.push(moteMat);
+    this.ambientPoints = new THREE.Points(moteGeo, moteMat);
+    this.ambientPoints.frustumCulled = false;
+    this.root.add(this.ambientPoints);
 
     // Pooled fractured stone debris chunks for wall breaches & giant stomps
     const debrisGeo = new THREE.DodecahedronGeometry(0.28, 0);
@@ -1946,6 +1953,7 @@ export class CombatVfxSystem {
   }
 
   public updateAmbientDust(playerPos: THREE.Vector3, elapsed: number, delta: number): void {
+    const arr = this.ambientPosAttr.array as Float32Array;
     for (let i = 0; i < this.ambientMotes.length; i++) {
       const m = this.ambientMotes[i];
       const t = elapsed * m.speed + m.phase;
@@ -1953,15 +1961,12 @@ export class CombatVfxSystem {
       if (m.relPos.y > 2.45) {
         m.relPos.y = 0.22;
       }
-      const wx = playerPos.x + m.relPos.x + Math.sin(t) * 0.35;
-      const wy = playerPos.y + m.relPos.y + Math.cos(t * 1.3) * 0.14;
-      const wz = playerPos.z + m.relPos.z + Math.cos(t * 0.85) * 0.35;
-      m.mesh.position.set(wx, wy, wz);
-      m.mesh.rotation.y = t * 1.4;
-      const pulse = 0.55 + 0.45 * Math.sin(elapsed * 2.2 + m.phase);
-      m.mesh.scale.setScalar(m.baseScale * (0.75 + pulse * 0.45));
-      (m.mesh.material as THREE.MeshBasicMaterial).opacity = 0.14 + pulse * 0.28;
+      const idx = i * 3;
+      arr[idx] = playerPos.x + m.relPos.x + Math.sin(t) * 0.35;
+      arr[idx + 1] = playerPos.y + m.relPos.y + Math.cos(t * 1.3) * 0.14;
+      arr[idx + 2] = playerPos.z + m.relPos.z + Math.cos(t * 0.85) * 0.35;
     }
+    this.ambientPosAttr.needsUpdate = true;
   }
 
   public update(delta: number): void {

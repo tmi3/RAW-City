@@ -125,6 +125,7 @@ export interface NpcActor {
   speechTimer: number;
   dialogueLines: string[];
   shirtMat: THREE.MeshStandardMaterial;
+  aiSkipAccum?: number;
 }
 
 export interface EnemyActor {
@@ -187,6 +188,7 @@ export interface EnemyActor {
   speechText: string | null;
   speechTimer: number;
   armorMat: THREE.MeshStandardMaterial;
+  aiSkipAccum?: number;
 }
 
 interface CivilianPreset {
@@ -895,6 +897,8 @@ export class NpcManager {
   private readonly dynamicAvoidScratch: AvoidCircle[] = [];
   private readonly dynamicAvoidWithPlayerScratch: AvoidCircle[] = [];
   private globalProximitySpeechCooldown = 0;
+  private npcFrameTick = 0;
+  private enemyFrameTick = 0;
 
   constructor(
     shopkeepers: NpcShopkeeperSpec[],
@@ -1193,7 +1197,6 @@ export class NpcManager {
       const jaw = new THREE.Mesh(jawGeo, skinMat);
       jaw.position.set(0, 0.068, 0.022);
       jaw.rotation.x = 0.2;
-      jaw.castShadow = true;
       headGroup.add(jaw);
 
       for (const sx of [-1, 1]) {
@@ -1360,13 +1363,10 @@ export class NpcManager {
         const leg = new THREE.Group();
         leg.position.set(xSign * 0.095, 0.78, 0);
         const thigh = new THREE.Mesh(thighGeo, pantsMat);
-        thigh.castShadow = true;
         thigh.receiveShadow = true;
         const calf = new THREE.Mesh(calfGeo, pantsMat);
-        calf.castShadow = true;
         const shoeUpper = new THREE.Mesh(shoeUpperGeo, actorShoeMat);
         shoeUpper.position.set(0, -0.742, 0.042);
-        shoeUpper.castShadow = true;
         const shoeToe = new THREE.Mesh(shoeToeCapGeo, useSneakerStyle ? soleMat : shoeAccentMat);
         shoeToe.position.set(0, -0.746, 0.092);
         const shoeSole = new THREE.Mesh(shoeSoleGeo, actorSoleMat);
@@ -1420,7 +1420,6 @@ export class NpcManager {
       if (opts.isShopkeeper) {
         const apron = new THREE.Mesh(apronGeo, headwearMat);
         apron.position.set(0, 0.99, 0.072);
-        apron.castShadow = true;
         bodyPivot.add(apron);
       }
 
@@ -1429,18 +1428,14 @@ export class NpcManager {
         arm.position.set(xSign * 0.215, 1.24, 0);
         const armMat = opts.appearance.headwear === 'cap' ? shirtMat : outerCoatMat;
         const sCap = new THREE.Mesh(shoulderCapGeo, armMat);
-        sCap.castShadow = true;
         const uArm = new THREE.Mesh(upperArmGeo, armMat);
-        uArm.castShadow = true;
         const fArm = new THREE.Mesh(forearmGeo, usesBrocadeVest ? shirtMat : skinMat);
-        fArm.castShadow = true;
         const cuff = new THREE.Mesh(sleeveCuffGeo, usesBrocadeVest ? outerCoatMat : armMat);
         cuff.position.set(0, usesBrocadeVest ? -0.43 : -0.24, 0);
         const wrist = new THREE.Mesh(wristGeo, skinMat);
         wrist.position.set(0, -0.455, 0);
         const palm = new THREE.Mesh(handPalmGeo, skinMat);
         palm.position.set(0, -0.482, 0.004);
-        palm.castShadow = true;
         const fingers = new THREE.Mesh(handFingersGeo, skinMat);
         fingers.position.set(-xSign * 0.004, -0.512, 0.004);
         fingers.rotation.z = xSign * 0.14;
@@ -1456,7 +1451,6 @@ export class NpcManager {
 
       const neck = new THREE.Mesh(neckGeo, skinMat);
       neck.position.set(0, 1.31, 0.002);
-      neck.castShadow = true;
 
       const head = new THREE.Group();
       head.position.set(0, 1.385, 0.005);
@@ -1711,10 +1705,8 @@ export class NpcManager {
         const thigh = new THREE.Mesh(thighGeo, pantsMat);
         thigh.castShadow = true;
         const calf = new THREE.Mesh(calfGeo, pantsMat);
-        calf.castShadow = true;
         const bootUpper = new THREE.Mesh(shoeUpperGeo, ironMat);
         bootUpper.position.set(0, -0.742, 0.042);
-        bootUpper.castShadow = true;
         const bootSole = new THREE.Mesh(shoeSoleGeo, darkSoleMat);
         bootSole.position.set(0, -0.768, 0.044);
         leg.add(thigh, calf, bootUpper, bootSole);
@@ -1737,11 +1729,9 @@ export class NpcManager {
         arm.position.set(xSign * 0.228, 1.24, 0);
         const pauldron = new THREE.Mesh(pauldronGeo, ironMat);
         pauldron.position.set(xSign * 0.015, 0.01, 0);
-        pauldron.castShadow = true;
         const uArm = new THREE.Mesh(upperArmGeo, armorMat);
         uArm.castShadow = true;
         const fArm = new THREE.Mesh(forearmGeo, ironMat);
-        fArm.castShadow = true;
         const wrist = new THREE.Mesh(wristGeo, skinMat);
         wrist.position.set(0, -0.455, 0);
         const palm = new THREE.Mesh(handPalmGeo, skinMat);
@@ -1766,7 +1756,6 @@ export class NpcManager {
       const hilt = new THREE.Mesh(hiltGeo, ironMat);
       const blade = new THREE.Mesh(bladeGeo, bladeMat);
       blade.position.y = 0.38;
-      blade.castShadow = true;
       swordGroup.add(hilt, blade);
       rightArm.add(swordGroup);
 
@@ -2502,6 +2491,7 @@ export class NpcManager {
     onShadowReady?: (enemy: EnemyActor) => void,
   ): void {
     const dt = Math.min(delta, 0.05);
+    this.enemyFrameTick = (this.enemyFrameTick + 1) & 1023;
     const avoidSets = this.populateAvoidCircles(
       playerPos.x,
       playerPos.z,
@@ -2603,6 +2593,19 @@ export class NpcManager {
       e.bumpTiltZ = THREE.MathUtils.damp(e.bumpTiltZ, 0, 10, dt);
 
       const distToPlayer = Math.hypot(playerPos.x - e.position.x, playerPos.z - e.position.z);
+      if (
+        e.state === 'patrol' &&
+        distToPlayer > 40 &&
+        Math.abs(e.knockVelX) <= 0.01 &&
+        Math.abs(e.knockVelZ) <= 0.01
+      ) {
+        e.aiSkipAccum = (e.aiSkipAccum ?? 0) + dt;
+        if ((i + this.enemyFrameTick) % 3 !== 0) {
+          continue;
+        }
+      }
+      const stepDt = Math.min(0.15, dt + (e.aiSkipAccum ?? 0));
+      e.aiSkipAccum = 0;
       const distFromSpawn = Math.hypot(e.position.x - e.spawnPos.x, e.position.z - e.spawnPos.z);
       const heightDiff = Math.abs(playerPos.y - e.position.y);
       const canEngagePlayer = !playerInsideBuilding && heightDiff < 3.4;
@@ -2812,14 +2815,14 @@ export class NpcManager {
               e.stuckTimer = 0;
             } else {
               const goalY = physics.getGroundAt(target.x, target.y, e.position.y + 4).height;
-              const navPt = this.getSteeredNavPoint(e, target.x, target.y, goalY, physics, dt, 1.8);
+              const navPt = this.getSteeredNavPoint(e, target.x, target.y, goalY, physics, stepDt, 1.8);
               const res = this.stepBotMotion(
                 e,
                 navPt.x,
                 navPt.z,
                 e.speed * 0.52,
                 7,
-                dt,
+                stepDt,
                 physics,
                 avoidSets.withPlayer,
                 0.62,
@@ -2835,34 +2838,36 @@ export class NpcManager {
         }
       }
 
-      // Enemy head tracks nearby player naturally
-      let targetHeadYaw = 0;
-      let targetHeadPitch = 0;
-      if (canEngagePlayer && distToPlayer < 12) {
-        const toPlayerYaw = Math.atan2(playerPos.x - e.position.x, playerPos.z - e.position.z);
-        targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(toPlayerYaw, e.yaw), -0.68, 0.68);
-        targetHeadPitch = THREE.MathUtils.clamp((e.position.y - playerPos.y) * 0.15, -0.22, 0.22);
-      }
-      e.headYaw = THREE.MathUtils.damp(e.headYaw, targetHeadYaw, 10, dt);
-      e.headPitch = THREE.MathUtils.damp(e.headPitch, targetHeadPitch, 10, dt);
-      e.head.rotation.y = e.headYaw;
-      e.head.rotation.x = e.headPitch;
-
-      if (e.blinkProgress > 0) {
-        e.blinkProgress += dt / 0.13;
-        const blinkWave = Math.sin(Math.min(1, e.blinkProgress) * Math.PI);
-        const lidX = THREE.MathUtils.lerp(-0.22, 0.36, blinkWave);
-        e.leftUpperLid.rotation.x = lidX;
-        e.rightUpperLid.rotation.x = lidX;
-        if (e.blinkProgress >= 1) {
-          e.blinkProgress = 0;
-          e.blinkTimer = 2.6 + Math.random() * 2.8;
+      if (distToPlayer < 22) {
+        // Enemy head tracks nearby player naturally
+        let targetHeadYaw = 0;
+        let targetHeadPitch = 0;
+        if (canEngagePlayer && distToPlayer < 12) {
+          const toPlayerYaw = Math.atan2(playerPos.x - e.position.x, playerPos.z - e.position.z);
+          targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(toPlayerYaw, e.yaw), -0.68, 0.68);
+          targetHeadPitch = THREE.MathUtils.clamp((e.position.y - playerPos.y) * 0.15, -0.22, 0.22);
         }
-      } else {
-        e.blinkTimer -= dt;
-        if (e.blinkTimer <= 0) e.blinkProgress = 0.001;
-        e.leftUpperLid.rotation.x = THREE.MathUtils.damp(e.leftUpperLid.rotation.x, -0.18, 14, dt);
-        e.rightUpperLid.rotation.x = THREE.MathUtils.damp(e.rightUpperLid.rotation.x, -0.18, 14, dt);
+        e.headYaw = THREE.MathUtils.damp(e.headYaw, targetHeadYaw, 10, stepDt);
+        e.headPitch = THREE.MathUtils.damp(e.headPitch, targetHeadPitch, 10, stepDt);
+        e.head.rotation.y = e.headYaw;
+        e.head.rotation.x = e.headPitch;
+
+        if (e.blinkProgress > 0) {
+          e.blinkProgress += stepDt / 0.13;
+          const blinkWave = Math.sin(Math.min(1, e.blinkProgress) * Math.PI);
+          const lidX = THREE.MathUtils.lerp(-0.22, 0.36, blinkWave);
+          e.leftUpperLid.rotation.x = lidX;
+          e.rightUpperLid.rotation.x = lidX;
+          if (e.blinkProgress >= 1) {
+            e.blinkProgress = 0;
+            e.blinkTimer = 2.6 + Math.random() * 2.8;
+          }
+        } else {
+          e.blinkTimer -= stepDt;
+          if (e.blinkTimer <= 0) e.blinkProgress = 0.001;
+          e.leftUpperLid.rotation.x = THREE.MathUtils.damp(e.leftUpperLid.rotation.x, -0.18, 14, stepDt);
+          e.rightUpperLid.rotation.x = THREE.MathUtils.damp(e.rightUpperLid.rotation.x, -0.18, 14, stepDt);
+        }
       }
 
       physics.resolveHorizontal(e.position, 0.42, 1.75);
@@ -2870,7 +2875,7 @@ export class NpcManager {
       e.position.y = ground.height;
 
       if (moveSpeed > 0.15) {
-        e.walkPhase += dt * moveSpeed * 3.8;
+        e.walkPhase += stepDt * moveSpeed * 3.8;
         const swing = Math.sin(e.walkPhase) * 0.55;
         e.leftLeg.rotation.x = swing;
         e.rightLeg.rotation.x = -swing;
@@ -2880,16 +2885,16 @@ export class NpcManager {
         }
         e.bodyPivot.position.y = Math.abs(Math.cos(e.walkPhase)) * 0.04;
       } else if (e.state !== 'windup' && e.state !== 'attack' && e.state !== 'guard') {
-        e.leftLeg.rotation.x = THREE.MathUtils.damp(e.leftLeg.rotation.x, 0, 10, dt);
-        e.rightLeg.rotation.x = THREE.MathUtils.damp(e.rightLeg.rotation.x, 0, 10, dt);
+        e.leftLeg.rotation.x = THREE.MathUtils.damp(e.leftLeg.rotation.x, 0, 10, stepDt);
+        e.rightLeg.rotation.x = THREE.MathUtils.damp(e.rightLeg.rotation.x, 0, 10, stepDt);
         e.leftArm.rotation.x = THREE.MathUtils.damp(
           e.leftArm.rotation.x,
           Math.sin(elapsed * 2 + i) * 0.05,
           8,
-          dt,
+          stepDt,
         );
-        e.rightArm.rotation.x = THREE.MathUtils.damp(e.rightArm.rotation.x, -0.35, 8, dt);
-        e.bodyPivot.position.y = THREE.MathUtils.damp(e.bodyPivot.position.y, 0, 10, dt);
+        e.rightArm.rotation.x = THREE.MathUtils.damp(e.rightArm.rotation.x, -0.35, 8, stepDt);
+        e.bodyPivot.position.y = THREE.MathUtils.damp(e.bodyPivot.position.y, 0, 10, stepDt);
       }
 
       e.root.position.copy(e.position);
@@ -2905,6 +2910,7 @@ export class NpcManager {
     extraAvoidCircles: AvoidCircle[] = [],
   ): void {
     const dt = Math.min(delta, 0.05);
+    this.npcFrameTick = (this.npcFrameTick + 1) & 1023;
     const playerPos = playerCtx.pos;
     if (this.globalProximitySpeechCooldown > 0) {
       this.globalProximitySpeechCooldown = Math.max(0, this.globalProximitySpeechCooldown - dt);
@@ -2920,14 +2926,14 @@ export class NpcManager {
       extraAvoidCircles,
     ).withPlayer;
 
-    // 1. Pairwise NPC chat triggers (height-checked & suppressed when player is right beside them)
+    // 1. Pairwise NPC chat triggers (only when near the player, height-checked & suppressed right beside player)
     for (let i = 0; i < this.actors.length; i++) {
       const a = this.actors[i];
       if (a.isShopkeeper || a.state === 'defeated') continue;
       if (a.chatCooldown > 0) a.chatCooldown = Math.max(0, a.chatCooldown - dt);
       if ((a.state === 'walk' || a.state === 'idle') && a.chatCooldown <= 0) {
         const dpA = Math.hypot(a.position.x - playerPos.x, a.position.z - playerPos.z);
-        if (dpA < 3.4) continue;
+        if (dpA < 3.4 || dpA > 35) continue;
         for (let j = i + 1; j < this.actors.length; j++) {
           const b = this.actors[j];
           if (b.isShopkeeper || b.state === 'defeated') continue;
@@ -3009,6 +3015,21 @@ export class NpcManager {
       const dxP = playerPos.x - a.position.x;
       const dzP = playerPos.z - a.position.z;
       const distPlayer = Math.hypot(dxP, dzP);
+      if (
+        !a.isShopkeeper &&
+        distPlayer > 44 &&
+        (a.state === 'walk' || a.state === 'idle') &&
+        a.speechTimer <= 0 &&
+        Math.abs(a.knockVelX) <= 0.01 &&
+        Math.abs(a.knockVelZ) <= 0.01
+      ) {
+        a.aiSkipAccum = (a.aiSkipAccum ?? 0) + dt;
+        if ((i + this.npcFrameTick) % 3 !== 0) {
+          continue;
+        }
+      }
+      const stepDt = Math.min(0.15, dt + (a.aiSkipAccum ?? 0));
+      a.aiSkipAccum = 0;
       const dyPlayer = Math.abs(playerPos.y - a.position.y);
       const playerOnSameFloor = dyPlayer < 2.2;
       const angleToPlayer = Math.atan2(dxP, dzP);
@@ -3103,66 +3124,67 @@ export class NpcManager {
         }
       }
 
-      // Articulated Head & Eyebrow Tracking
-      let targetHeadYaw = Math.sin(elapsed * 0.7 + i * 1.9) * 0.08;
-      let targetHeadPitch = 0;
-      if (seesPlayer) {
-        targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(angleToPlayer, a.yaw), -0.72, 0.72);
-        targetHeadPitch = THREE.MathUtils.clamp((a.position.y - playerPos.y) * 0.14, -0.22, 0.22);
-      } else if (a.state === 'chat' && a.chatPartnerId) {
-        const partner = this.actors.find((x) => x.id === a.chatPartnerId);
-        if (partner) {
-          const pYaw = Math.atan2(
-            partner.position.x - a.position.x,
-            partner.position.z - a.position.z,
-          );
-          targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(pYaw, a.yaw), -0.6, 0.6);
+      // Articulated Head, Eyebrow & Blink tracking (active only within visible detail range < 22m)
+      if (distPlayer < 22) {
+        let targetHeadYaw = Math.sin(elapsed * 0.7 + i * 1.9) * 0.08;
+        let targetHeadPitch = 0;
+        if (seesPlayer) {
+          targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(angleToPlayer, a.yaw), -0.72, 0.72);
+          targetHeadPitch = THREE.MathUtils.clamp((a.position.y - playerPos.y) * 0.14, -0.22, 0.22);
+        } else if (a.state === 'chat' && a.chatPartnerId) {
+          const partner = this.actors.find((x) => x.id === a.chatPartnerId);
+          if (partner) {
+            const pYaw = Math.atan2(
+              partner.position.x - a.position.x,
+              partner.position.z - a.position.z,
+            );
+            targetHeadYaw = THREE.MathUtils.clamp(wrapAngleDiff(pYaw, a.yaw), -0.6, 0.6);
+          }
         }
-      }
-      a.headYaw = THREE.MathUtils.damp(a.headYaw, targetHeadYaw, 8, dt);
-      a.headPitch = THREE.MathUtils.damp(a.headPitch, targetHeadPitch, 8, dt);
-      a.head.rotation.y = a.headYaw;
-      a.head.rotation.x = a.headPitch;
+        a.headYaw = THREE.MathUtils.damp(a.headYaw, targetHeadYaw, 8, stepDt);
+        a.headPitch = THREE.MathUtils.damp(a.headPitch, targetHeadPitch, 8, stepDt);
+        a.head.rotation.y = a.headYaw;
+        a.head.rotation.x = a.headPitch;
 
-      if (a.speechTimer <= 0 && a.state !== 'react' && a.state !== 'chat') {
-        a.browMood = seesPlayer && distPlayer < 4.0 ? 'friendly' : 'neutral';
-      }
-      const browTilt =
-        a.browMood === 'annoyed'
-          ? -0.24
-          : a.browMood === 'alert'
-            ? 0.14
-            : a.browMood === 'friendly'
-              ? 0.12
-              : 0.04;
-      const browY =
-        a.browMood === 'annoyed' ? 0.138 : a.browMood === 'friendly' || a.browMood === 'alert' ? 0.145 : 0.141;
-      a.leftBrow.rotation.z = THREE.MathUtils.damp(a.leftBrow.rotation.z, browTilt, 10, dt);
-      a.rightBrow.rotation.z = THREE.MathUtils.damp(a.rightBrow.rotation.z, -browTilt, 10, dt);
-      a.leftBrow.position.y = THREE.MathUtils.damp(a.leftBrow.position.y, browY, 10, dt);
-      a.rightBrow.position.y = THREE.MathUtils.damp(a.rightBrow.position.y, browY, 10, dt);
-
-      // Natural human eyelid blinking + subtle speaking mouth movement
-      if (a.blinkProgress > 0) {
-        a.blinkProgress += dt / 0.14;
-        const blinkWave = Math.sin(Math.min(1, a.blinkProgress) * Math.PI);
-        const lidX = THREE.MathUtils.lerp(-0.22, 0.36, blinkWave);
-        a.leftUpperLid.rotation.x = lidX;
-        a.rightUpperLid.rotation.x = lidX;
-        if (a.blinkProgress >= 1) {
-          a.blinkProgress = 0;
-          a.blinkTimer = 2.6 + Math.random() * 3.0;
+        if (a.speechTimer <= 0 && a.state !== 'react' && a.state !== 'chat') {
+          a.browMood = seesPlayer && distPlayer < 4.0 ? 'friendly' : 'neutral';
         }
-      } else {
-        a.blinkTimer -= dt;
-        if (a.blinkTimer <= 0) a.blinkProgress = 0.001;
-        a.leftUpperLid.rotation.x = THREE.MathUtils.damp(a.leftUpperLid.rotation.x, -0.22, 14, dt);
-        a.rightUpperLid.rotation.x = THREE.MathUtils.damp(a.rightUpperLid.rotation.x, -0.22, 14, dt);
-      }
+        const browTilt =
+          a.browMood === 'annoyed'
+            ? -0.24
+            : a.browMood === 'alert'
+              ? 0.14
+              : a.browMood === 'friendly'
+                ? 0.12
+                : 0.04;
+        const browY =
+          a.browMood === 'annoyed' ? 0.138 : a.browMood === 'friendly' || a.browMood === 'alert' ? 0.145 : 0.141;
+        a.leftBrow.rotation.z = THREE.MathUtils.damp(a.leftBrow.rotation.z, browTilt, 10, stepDt);
+        a.rightBrow.rotation.z = THREE.MathUtils.damp(a.rightBrow.rotation.z, -browTilt, 10, stepDt);
+        a.leftBrow.position.y = THREE.MathUtils.damp(a.leftBrow.position.y, browY, 10, stepDt);
+        a.rightBrow.position.y = THREE.MathUtils.damp(a.rightBrow.position.y, browY, 10, stepDt);
 
-      const isSpeaking = a.state === 'chat' || (a.speechTimer > 0 && Boolean(a.speechText));
-      const targetMouthScaleY = isSpeaking ? 1.0 + Math.abs(Math.sin(elapsed * 11.5 + i * 1.7)) * 0.55 : 1.0;
-      a.mouthGroup.scale.y = THREE.MathUtils.damp(a.mouthGroup.scale.y, targetMouthScaleY, 18, dt);
+        if (a.blinkProgress > 0) {
+          a.blinkProgress += stepDt / 0.14;
+          const blinkWave = Math.sin(Math.min(1, a.blinkProgress) * Math.PI);
+          const lidX = THREE.MathUtils.lerp(-0.22, 0.36, blinkWave);
+          a.leftUpperLid.rotation.x = lidX;
+          a.rightUpperLid.rotation.x = lidX;
+          if (a.blinkProgress >= 1) {
+            a.blinkProgress = 0;
+            a.blinkTimer = 2.6 + Math.random() * 3.0;
+          }
+        } else {
+          a.blinkTimer -= stepDt;
+          if (a.blinkTimer <= 0) a.blinkProgress = 0.001;
+          a.leftUpperLid.rotation.x = THREE.MathUtils.damp(a.leftUpperLid.rotation.x, -0.22, 14, stepDt);
+          a.rightUpperLid.rotation.x = THREE.MathUtils.damp(a.rightUpperLid.rotation.x, -0.22, 14, stepDt);
+        }
+
+        const isSpeaking = a.state === 'chat' || (a.speechTimer > 0 && Boolean(a.speechText));
+        const targetMouthScaleY = isSpeaking ? 1.0 + Math.abs(Math.sin(elapsed * 11.5 + i * 1.7)) * 0.55 : 1.0;
+        a.mouthGroup.scale.y = THREE.MathUtils.damp(a.mouthGroup.scale.y, targetMouthScaleY, 18, stepDt);
+      }
 
       if (a.isShopkeeper) {
         if (playerOnSameFloor && distPlayer < 4.5) {
@@ -3193,10 +3215,10 @@ export class NpcManager {
 
       let moveSpeed = 0;
       const targetSeatZ = a.state === 'sit' ? -0.58 : 0;
-      a.bodyPivot.position.z = THREE.MathUtils.damp(a.bodyPivot.position.z, targetSeatZ, 9, dt);
+      a.bodyPivot.position.z = THREE.MathUtils.damp(a.bodyPivot.position.z, targetSeatZ, 9, stepDt);
 
       if (a.state === 'idle' || a.state === 'chat') {
-        a.stateTimer -= dt;
+        a.stateTimer -= stepDt;
         if (a.state === 'chat' && a.chatPartnerId) {
           const partner = this.actors.find((x) => x.id === a.chatPartnerId);
           if (partner && partner.state === 'chat' && partner.chatPartnerId === a.id) {
@@ -3204,14 +3226,14 @@ export class NpcManager {
               partner.position.x - a.position.x,
               partner.position.z - a.position.z,
             );
-            a.yaw += wrapAngleDiff(chatYaw, a.yaw) * (1 - Math.exp(-6 * dt));
+            a.yaw += wrapAngleDiff(chatYaw, a.yaw) * (1 - Math.exp(-6 * stepDt));
           } else {
             a.state = 'idle';
             a.chatPartnerId = null;
             a.stateTimer = Math.min(a.stateTimer, 0.8);
           }
         } else if (a.state === 'idle' && playerOnSameFloor && distPlayer < 3.4) {
-          a.yaw += wrapAngleDiff(angleToPlayer, a.yaw) * (1 - Math.exp(-5 * dt));
+          a.yaw += wrapAngleDiff(angleToPlayer, a.yaw) * (1 - Math.exp(-5 * stepDt));
         }
 
         const waveTargetX =
@@ -3226,13 +3248,13 @@ export class NpcManager {
           a.leftArm.rotation.x,
           a.state === 'chat' ? Math.sin(elapsed * 5 + i) * 0.16 : 0,
           8,
-          dt,
+          stepDt,
         );
-        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, waveTargetX, 10, dt);
-        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, waveTargetZ, 10, dt);
-        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, 0, 10, dt);
-        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, 0, 10, dt);
-        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, 0, 10, dt);
+        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, waveTargetX, 10, stepDt);
+        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, waveTargetZ, 10, stepDt);
+        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, 0, 10, stepDt);
+        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, 0, 10, stepDt);
+        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, 0, 10, stepDt);
 
         if (a.stateTimer <= 0) {
           a.state = 'walk';
@@ -3240,19 +3262,19 @@ export class NpcManager {
           a.navTimer = 0;
         }
       } else if (a.state === 'sit') {
-        a.stateTimer -= dt;
-        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, -0.26, 8, dt);
-        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, -1.25, 8, dt);
-        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, -1.25, 8, dt);
-        a.leftArm.rotation.x = THREE.MathUtils.damp(a.leftArm.rotation.x, -0.35, 8, dt);
-        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, -0.35, 8, dt);
-        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 8, dt);
+        a.stateTimer -= stepDt;
+        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, -0.26, 8, stepDt);
+        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, -1.25, 8, stepDt);
+        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, -1.25, 8, stepDt);
+        a.leftArm.rotation.x = THREE.MathUtils.damp(a.leftArm.rotation.x, -0.35, 8, stepDt);
+        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, -0.35, 8, stepDt);
+        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 8, stepDt);
         if (a.stateTimer <= 0) {
           a.state = 'walk';
           a.navTimer = 0;
         }
       } else if (a.state === 'react') {
-        a.stateTimer -= dt;
+        a.stateTimer -= stepDt;
         const awayYaw = Math.atan2(a.position.x - playerPos.x, a.position.z - playerPos.z);
         const awayX = a.position.x + Math.sin(awayYaw) * 5.0;
         const awayZ = a.position.z + Math.cos(awayYaw) * 5.0;
@@ -3262,13 +3284,13 @@ export class NpcManager {
           awayZ,
           a.speed * 1.15,
           8,
-          dt,
+          stepDt,
           physics,
           avoidAll,
           0.64,
         );
         moveSpeed = res.movedSpeed;
-        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 10, dt);
+        a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 10, stepDt);
         if (a.stateTimer <= 0) {
           a.state = 'walk';
           a.browMood = 'neutral';
@@ -3294,20 +3316,20 @@ export class NpcManager {
           }
         } else {
           const targetY = physics.getGroundAt(target.x, target.z, a.position.y + 4).height;
-          const navPt = this.getSteeredNavPoint(a, target.x, target.z, targetY, physics, dt, 1.8);
+          const navPt = this.getSteeredNavPoint(a, target.x, target.z, targetY, physics, stepDt, 1.8);
           const res = this.stepBotMotion(
             a,
             navPt.x,
             navPt.z,
             a.speed,
             7,
-            dt,
+            stepDt,
             physics,
             avoidAll,
             0.64,
           );
           moveSpeed = res.movedSpeed;
-          a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 10, dt);
+          a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0, 10, stepDt);
           if (a.stuckTimer > 2.6) {
             a.wpIndex = (a.wpIndex + 1) % a.waypoints.length;
             a.navTimer = 0;
@@ -3316,35 +3338,37 @@ export class NpcManager {
         }
       }
 
-      // Soft separation between civilian NPCs (guarded so it never pushes an NPC into walls/props)
-      for (let j = i + 1; j < this.actors.length; j++) {
-        const b = this.actors[j];
-        if (b.isShopkeeper || b.state === 'defeated') continue;
-        if (Math.abs(a.position.y - b.position.y) >= 1.5) continue;
-        const dx = a.position.x - b.position.x;
-        const dz = a.position.z - b.position.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.92 && d > 0.01) {
-          const push = (0.92 - d) * 0.35;
-          const ax = a.position.x + (dx / d) * push;
-          const az = a.position.z + (dz / d) * push;
-          const ag = physics.getGroundAt(ax, az, a.position.y + 0.6);
-          if (
-            !physics.isRiverWater(ax, az, ag.height) &&
-            !physics.isPointBlocked(ax, az, a.position.y, 0.4)
-          ) {
-            a.position.x = ax;
-            a.position.z = az;
-          }
-          const bx = b.position.x - (dx / d) * push;
-          const bz = b.position.z - (dz / d) * push;
-          const bg = physics.getGroundAt(bx, bz, b.position.y + 0.6);
-          if (
-            !physics.isRiverWater(bx, bz, bg.height) &&
-            !physics.isPointBlocked(bx, bz, b.position.y, 0.4)
-          ) {
-            b.position.x = bx;
-            b.position.z = bz;
+      // Soft separation between nearby civilian NPCs
+      if (distPlayer < 36) {
+        for (let j = i + 1; j < this.actors.length; j++) {
+          const b = this.actors[j];
+          if (b.isShopkeeper || b.state === 'defeated') continue;
+          if (Math.abs(a.position.y - b.position.y) >= 1.5) continue;
+          const dx = a.position.x - b.position.x;
+          const dz = a.position.z - b.position.z;
+          const d = Math.hypot(dx, dz);
+          if (d < 0.92 && d > 0.01) {
+            const push = (0.92 - d) * 0.35;
+            const ax = a.position.x + (dx / d) * push;
+            const az = a.position.z + (dz / d) * push;
+            const ag = physics.getGroundAt(ax, az, a.position.y + 0.6);
+            if (
+              !physics.isRiverWater(ax, az, ag.height) &&
+              !physics.isPointBlocked(ax, az, a.position.y, 0.4)
+            ) {
+              a.position.x = ax;
+              a.position.z = az;
+            }
+            const bx = b.position.x - (dx / d) * push;
+            const bz = b.position.z - (dz / d) * push;
+            const bg = physics.getGroundAt(bx, bz, b.position.y + 0.6);
+            if (
+              !physics.isRiverWater(bx, bz, bg.height) &&
+              !physics.isPointBlocked(bx, bz, b.position.y, 0.4)
+            ) {
+              b.position.x = bx;
+              b.position.z = bz;
+            }
           }
         }
       }
@@ -3355,7 +3379,7 @@ export class NpcManager {
       a.position.y = ground.height;
 
       if (moveSpeed > 0.1) {
-        a.walkPhase += dt * moveSpeed * 4.2;
+        a.walkPhase += stepDt * moveSpeed * 4.2;
         const swing = Math.sin(a.walkPhase) * 0.52;
         a.leftLeg.rotation.x = swing;
         a.rightLeg.rotation.x = -swing;
@@ -3365,19 +3389,19 @@ export class NpcManager {
             a.rightArm.rotation.x,
             -1.2 + Math.sin(elapsed * 10 + i) * 0.22,
             10,
-            dt,
+            stepDt,
           );
-          a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0.28, 10, dt);
+          a.rightArm.rotation.z = THREE.MathUtils.damp(a.rightArm.rotation.z, 0.28, 10, stepDt);
         } else {
           a.rightArm.rotation.x = swing * 0.65;
         }
         a.bodyPivot.position.y = Math.abs(Math.cos(a.walkPhase)) * 0.035;
       } else if (a.state === 'walk' || a.state === 'react') {
-        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, 0, 10, dt);
-        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, 0, 10, dt);
-        a.leftArm.rotation.x = THREE.MathUtils.damp(a.leftArm.rotation.x, 0, 10, dt);
-        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, 0, 10, dt);
-        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, 0, 10, dt);
+        a.leftLeg.rotation.x = THREE.MathUtils.damp(a.leftLeg.rotation.x, 0, 10, stepDt);
+        a.rightLeg.rotation.x = THREE.MathUtils.damp(a.rightLeg.rotation.x, 0, 10, stepDt);
+        a.leftArm.rotation.x = THREE.MathUtils.damp(a.leftArm.rotation.x, 0, 10, stepDt);
+        a.rightArm.rotation.x = THREE.MathUtils.damp(a.rightArm.rotation.x, 0, 10, stepDt);
+        a.bodyPivot.position.y = THREE.MathUtils.damp(a.bodyPivot.position.y, 0, 10, stepDt);
       }
 
       a.root.position.copy(a.position);

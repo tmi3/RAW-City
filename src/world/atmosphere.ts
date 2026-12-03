@@ -94,9 +94,12 @@ export class AtmosphereSystem {
   };
   private readonly dustPoints: THREE.Points;
   private readonly sunDirection = new THREE.Vector3(0.5, 0.5, 0.5).normalize();
+  private readonly bgColor = new THREE.Color(0xddc09a);
   private readonly shadowDistance = 58;
+  private currentShadowSize: number;
 
   constructor(scene: THREE.Scene, isSoftwareGl: boolean) {
+    this.currentShadowSize = isSoftwareGl ? 1024 : 2048;
     // 1. Procedural Atmospheric Sky Dome
     this.skyUniforms = {
       uZenith: { value: new THREE.Color(0x355b88) },
@@ -234,10 +237,23 @@ export class AtmosphereSystem {
       scene.fog.color.copy(p.fogColor);
       scene.fog.density = p.fogDensity;
     }
-    scene.background = p.fogColor.clone();
+    this.bgColor.copy(p.fogColor);
+    scene.background = this.bgColor;
 
     renderer.toneMappingExposure = p.exposure;
     materials.lanternGlow.emissiveIntensity = p.lanternEmissive;
+  }
+
+  public setShadowQuality(quality: 'low' | 'medium' | 'high', isSoftwareGl: boolean): void {
+    const target = isSoftwareGl ? 512 : quality === 'low' ? 512 : quality === 'medium' ? 1024 : 2048;
+    if (this.currentShadowSize === target) return;
+    this.currentShadowSize = target;
+    this.sunLight.shadow.mapSize.set(target, target);
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.needsUpdate = true;
   }
 
   public setUndergroundArenaMode(
@@ -265,12 +281,12 @@ export class AtmosphereSystem {
     this.hemiLight.groundColor.setHex(0x0c1018);
     this.hemiLight.intensity = 0.55;
     this.fillLight.intensity = 0.28;
-    const cavernColor = new THREE.Color(0x070b14);
+    this.bgColor.setHex(0x070b14);
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(cavernColor);
+      scene.fog.color.copy(this.bgColor);
       scene.fog.density = 0.011;
     }
-    scene.background = cavernColor;
+    scene.background = this.bgColor;
     renderer.toneMappingExposure = 1.18;
   }
 

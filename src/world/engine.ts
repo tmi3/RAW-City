@@ -209,6 +209,7 @@ export class RawCityEngine {
   private war: KingdomWarSystem;
   private readonly bossCallbacks: BossUpdateCallbacks;
   private readonly giantCallbacks: GiantInvasionCallbacks;
+  private readonly warCallbacks: WarSimulationCallbacks;
   private preBossModalTimer = 0;
 
   // Small non-blocking Training Ember Brazier for flat-ground HP/healing testing
@@ -357,6 +358,12 @@ export class RawCityEngine {
   private frameId = 0;
   private disposed = false;
   private hudTimer = 0;
+  private hudInventoryDirty = true;
+  private cachedInventoryHud: GameItem[] = [];
+  private hudLandmarksDirty = true;
+  private cachedDiscoveredIds: string[] = [];
+  private hudMissionsDirty = true;
+  private cachedCompletedMissionIds: string[] = [];
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
@@ -719,6 +726,98 @@ export class RawCityEngine {
       },
     };
 
+    this.warCallbacks = {
+      physics: this.physics,
+      combatVfx: this.combatVfx,
+      playerPos: this.playerPos,
+      playerRotY: this.playerRotY,
+      inBossArena: this.inBossArena,
+      onPlayerDamaged: (damage, reasonAr, knockDir) => {
+        if (!this.inBossArena) {
+          this.applyPlayerDamage(damage, reasonAr);
+          this.playerVel.x += knockDir.x * 3.8;
+          this.playerVel.z += knockDir.z * 3.8;
+        }
+      },
+      onFloatingDamage: (pos, damage, labelAr, kind) => {
+        this.emitProjectedDamage(pos, damage, labelAr, kind);
+      },
+      onGrantBossReward: (_bossId: WarBossId, coins: number, weaponId: string, nameAr: string) => {
+        this.coins += coins;
+        const tpl = ITEM_CATALOG[weaponId];
+        if (tpl && !this.inventory.some((i) => i.id === tpl.id)) {
+          const added = this.addItemToInventory(tpl, 1);
+          this.callbacks.onItemCollected(added, 1);
+        }
+        this.grantXp(260);
+        this.audio.playCoin();
+        this.callbacks.onToast(
+          `هزمت ${nameAr}! +${coins.toLocaleString('en-US')} عملة وسلاح أسطوري!`,
+        );
+        this.callbacks.onProgressChanged();
+        this.emitHud();
+      },
+      onApplyDefeatPenalty: (wave) => {
+        const coinsLost = Math.min(
+          Math.max(0, this.coins),
+          Math.round(Math.max(0, this.coins) * (wave === 2 ? 0.3 : 0.22)),
+        );
+        const shardsLost = Math.min(
+          this.shadowShards,
+          Math.round(this.shadowShards * (wave === 2 ? 0.25 : 0.18)),
+        );
+        this.coins = Math.max(0, this.coins - coinsLost);
+        this.shadowShards = Math.max(0, this.shadowShards - shardsLost);
+        this.audio.playPenaltyWarning();
+        this.callbacks.onProgressChanged();
+        this.emitHud();
+        return { coinsLost, shardsLost };
+      },
+      onGrantWarVictoryBonus: (_wave, coins, shards) => {
+        this.coins += coins;
+        this.shadowShards += shards;
+        this.grantXp(500);
+        this.audio.playUpgradeSuccess();
+        this.callbacks.onToast(
+          `نصر المملكة! +${coins.toLocaleString('en-US')} عملة و+${shards} شظايا ظلال`,
+        );
+        this.callbacks.onProgressChanged();
+        this.emitHud();
+      },
+      onExtractBossShadow: (bossId, success, chancePct, nameAr) => {
+        if (success) {
+          this.shadows.addExtractedWarBossShadow(bossId, this.playerPos);
+          this.audio.playShadowExtractSuccess(true);
+          this.callbacks.onToast(`نجح استخراج ظل ${nameAr} بنسبة ${chancePct}%!`);
+        } else {
+          this.audio.playShadowExtractFail();
+          this.callbacks.onToast(
+            `فشل استخراج ظل ${nameAr} (${chancePct}%) — انتهت المحاولة الوحيدة`,
+          );
+        }
+        this.callbacks.onProgressChanged();
+        this.emitHud();
+      },
+      onWarHornSound: () => this.audio.playWarHorn(),
+      onDistantArmyAmbience: () => this.audio.playDistantWarArmyAmbience(),
+      onBossSkillSound: (bossId) => {
+        this.audio.playSpecialAbility(
+          bossId === 'war-boss-destruction'
+            ? 'seismic-lava-smash'
+            : bossId === 'war-boss-hunter'
+              ? 'crimson-blood-slash'
+              : 'abyssal-void-cleave',
+        );
+      },
+      onCommanderSkillSound: () => this.audio.playCommanderWarCry(),
+      onRebuildSound: () => this.audio.playWarRebuild(),
+      onToast: (msgAr) => this.callbacks.onToast(msgAr),
+      onStateDirty: () => {
+        this.callbacks.onProgressChanged();
+        this.emitHud();
+      },
+    };
+
     this.audio.preloadBossRoar();
     this.audio.preloadBossTransformationAudio();
     this.audio.preloadFoundingBattleMusic();
@@ -731,6 +830,9 @@ export class RawCityEngine {
       this.settings.shadowsEnabled,
       this.isSoftwareGl,
     );
+    const lowPowerMode = this.settings.graphicsQuality === 'low' || this.isSoftwareGl;
+    this.atmosphere.setShadowQuality(this.settings.graphicsQuality, this.isSoftwareGl);
+    this.character.setLowPowerLights(lowPowerMode);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -777,6 +879,9 @@ export class RawCityEngine {
       this.camera.aspect = w / h;
       this.camera.updateProjectionMatrix();
     }
+    const lowPowerMode = this.settings.graphicsQuality === 'low' || this.isSoftwareGl;
+    this.atmosphere?.setShadowQuality(this.settings.graphicsQuality, this.isSoftwareGl);
+    this.character?.setLowPowerLights(lowPowerMode);
   }
 
   public updateSettings(next: GameSettings): void {
@@ -893,12 +998,13 @@ export class RawCityEngine {
         ? groundAtSave.height
         : rawPos.y;
     this.playerPos.set(clampedX, loadedY, clampedZ);
-    this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+    this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
     this.playerVel.set(0, 0, 0);
     this.playerRotY = save.playerRotationY;
     this.cameraYaw = save.cameraYaw;
     this.cameraPitch = THREE.MathUtils.clamp(save.cameraPitch, -0.25, 1.1);
     this.discoveredIds = new Set(save.discoveredLandmarks);
+    this.hudLandmarksDirty = true;
     this.playTimeSeconds = save.playTimeSeconds;
     this.baseMaxHp = save.maxHp || 100;
     this.coins = typeof save.coins === 'number' && Number.isFinite(save.coins) ? save.coins : 120;
@@ -942,6 +1048,7 @@ export class RawCityEngine {
     this.character.resetCombatPose();
 
     this.inventory = Array.isArray(save.inventory) ? save.inventory.map((i) => ({ ...i })) : [];
+    this.hudInventoryDirty = true;
     this.equipped = {
       hoodieId: save.equipped?.hoodieId ?? null,
       shirtId: save.equipped?.shirtId ?? null,
@@ -951,6 +1058,7 @@ export class RawCityEngine {
       crownId: save.equipped?.crownId ?? null,
     };
     this.completedMissionIds = new Set(save.completedMissionIds ?? []);
+    this.hudMissionsDirty = true;
     this.starterChest.setState(save.starterChestOpened, save.starterChestClaimed);
     this.arsenalChest.setClaimed(Boolean(save.arsenalChestClaimed));
     this.preBossChest.setState(
@@ -988,10 +1096,10 @@ export class RawCityEngine {
     const dist = this.cameraDistance;
     this.currentCamPos.set(
       this.playerPos.x + Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * dist,
-      this.playerPos.y + 1.55 + Math.sin(this.cameraPitch) * dist,
+      this.playerPos.y + 1.74 + Math.sin(this.cameraPitch) * dist,
       this.playerPos.z + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist,
     );
-    this.currentLookAt.set(this.playerPos.x, this.playerPos.y + 1.4, this.playerPos.z);
+    this.currentLookAt.set(this.playerPos.x, this.playerPos.y + 1.6, this.playerPos.z);
     this.emitHud();
   }
 
@@ -1657,6 +1765,7 @@ export class RawCityEngine {
   }
 
   private addItemToInventory(template: GameItem, amount = template.quantity || 1): GameItem {
+    this.hudInventoryDirty = true;
     const existing = this.inventory.find((i) => i.id === template.id);
     if (existing) {
       existing.quantity = (existing.quantity || 1) + amount;
@@ -2222,7 +2331,7 @@ export class RawCityEngine {
       const targetSpot = inside?.id === b.id ? b.outsideSpot : b.insideSpot;
       this.playerPos.set(targetSpot.x, inside?.id === b.id ? 0.12 : b.floorY, targetSpot.z);
       this.playerVel.set(0, 0, 0);
-      this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+      this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
       this.audio.playDoorOpen();
       this.emitHud();
       return;
@@ -2255,7 +2364,7 @@ export class RawCityEngine {
     this.audio.resume();
     this.playerPos.set(inside.outsideSpot.x, 0.12, inside.outsideSpot.z);
     this.playerVel.set(0, 0, 0);
-    this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+    this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
     this.audio.playDoorOpen();
     this.emitHud();
   }
@@ -2328,6 +2437,7 @@ export class RawCityEngine {
     } else {
       item.stats.defense = preview.nextStat;
     }
+    this.hudInventoryDirty = true;
     this.syncPlayerDerivedStats();
 
     this.audio.playUpgradeSuccess();
@@ -2407,6 +2517,7 @@ export class RawCityEngine {
     const customQuest = this.customMap.isQuestEligible(missionId, this.coins, this.level);
     if (customQuest) {
       this.completedMissionIds.add(missionId);
+      this.hudMissionsDirty = true;
       this.coins += customQuest.rewardCoins;
       if (customQuest.rewardXp > 0) this.grantXp(customQuest.rewardXp);
       this.audio.resume();
@@ -2441,6 +2552,7 @@ export class RawCityEngine {
     if (!mission) return false;
 
     this.completedMissionIds.add(missionId);
+    this.hudMissionsDirty = true;
     this.coins += mission.rewardCoins;
     this.audio.resume();
     this.audio.playCoin();
@@ -2733,6 +2845,7 @@ export class RawCityEngine {
       this.syncCharacterEquipment();
       this.syncPlayerDerivedStats();
     }
+    this.hudInventoryDirty = true;
 
     this.callbacks.onToast(`تم بيع ${soldName} مقابل ${price} د.س`);
     this.emitHud();
@@ -2747,6 +2860,7 @@ export class RawCityEngine {
     } else {
       this.inventory.splice(index, 1);
     }
+    this.hudInventoryDirty = true;
   }
 
   public triggerSwordAttack(): void {
@@ -2770,6 +2884,20 @@ export class RawCityEngine {
 
     const res = this.character.triggerAttack();
     if (res.started) {
+      const assistTarget = this.findCombatTarget(3.9);
+      if (assistTarget) {
+        const dx = assistTarget.pos.x - this.playerPos.x;
+        const dz = assistTarget.pos.z - this.playerPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.15) {
+          const fwdX = Math.sin(this.playerRotY);
+          const fwdZ = Math.cos(this.playerRotY);
+          if ((dx / dist) * fwdX + (dz / dist) * fwdZ > -0.35) {
+            this.playerRotY = Math.atan2(dx, dz);
+            this.character.root.rotation.y = this.playerRotY;
+          }
+        }
+      }
       this.consumeEnergy(2);
       this.audio.resume();
       if (res.comboStep === 3) {
@@ -3370,97 +3498,9 @@ export class RawCityEngine {
   }
 
   private getWarCallbacks(): WarSimulationCallbacks {
-    return {
-      physics: this.physics,
-      combatVfx: this.combatVfx,
-      playerPos: this.playerPos,
-      playerRotY: this.playerRotY,
-      inBossArena: this.inBossArena,
-      onPlayerDamaged: (damage, reasonAr, knockDir) => {
-        if (!this.inBossArena) {
-          this.applyPlayerDamage(damage, reasonAr);
-          this.playerVel.x += knockDir.x * 3.8;
-          this.playerVel.z += knockDir.z * 3.8;
-        }
-      },
-      onFloatingDamage: (pos, damage, labelAr, kind) => {
-        this.emitProjectedDamage(pos, damage, labelAr, kind);
-      },
-      onGrantBossReward: (_bossId: WarBossId, coins: number, weaponId: string, nameAr: string) => {
-        this.coins += coins;
-        const tpl = ITEM_CATALOG[weaponId];
-        if (tpl && !this.inventory.some((i) => i.id === tpl.id)) {
-          const added = this.addItemToInventory(tpl, 1);
-          this.callbacks.onItemCollected(added, 1);
-        }
-        this.grantXp(260);
-        this.audio.playCoin();
-        this.callbacks.onToast(
-          `هزمت ${nameAr}! +${coins.toLocaleString('en-US')} عملة وسلاح أسطوري!`,
-        );
-        this.callbacks.onProgressChanged();
-        this.emitHud();
-      },
-      onApplyDefeatPenalty: (wave) => {
-        const coinsLost = Math.min(
-          Math.max(0, this.coins),
-          Math.round(Math.max(0, this.coins) * (wave === 2 ? 0.3 : 0.22)),
-        );
-        const shardsLost = Math.min(
-          this.shadowShards,
-          Math.round(this.shadowShards * (wave === 2 ? 0.25 : 0.18)),
-        );
-        this.coins = Math.max(0, this.coins - coinsLost);
-        this.shadowShards = Math.max(0, this.shadowShards - shardsLost);
-        this.audio.playPenaltyWarning();
-        this.callbacks.onProgressChanged();
-        this.emitHud();
-        return { coinsLost, shardsLost };
-      },
-      onGrantWarVictoryBonus: (_wave, coins, shards) => {
-        this.coins += coins;
-        this.shadowShards += shards;
-        this.grantXp(500);
-        this.audio.playUpgradeSuccess();
-        this.callbacks.onToast(
-          `نصر المملكة! +${coins.toLocaleString('en-US')} عملة و+${shards} شظايا ظلال`,
-        );
-        this.callbacks.onProgressChanged();
-        this.emitHud();
-      },
-      onExtractBossShadow: (bossId, success, chancePct, nameAr) => {
-        if (success) {
-          this.shadows.addExtractedWarBossShadow(bossId, this.playerPos);
-          this.audio.playShadowExtractSuccess(true);
-          this.callbacks.onToast(`نجح استخراج ظل ${nameAr} بنسبة ${chancePct}%!`);
-        } else {
-          this.audio.playShadowExtractFail();
-          this.callbacks.onToast(
-            `فشل استخراج ظل ${nameAr} (${chancePct}%) — انتهت المحاولة الوحيدة`,
-          );
-        }
-        this.callbacks.onProgressChanged();
-        this.emitHud();
-      },
-      onWarHornSound: () => this.audio.playWarHorn(),
-      onDistantArmyAmbience: () => this.audio.playDistantWarArmyAmbience(),
-      onBossSkillSound: (bossId) => {
-        this.audio.playSpecialAbility(
-          bossId === 'war-boss-destruction'
-            ? 'seismic-lava-smash'
-            : bossId === 'war-boss-hunter'
-              ? 'crimson-blood-slash'
-              : 'abyssal-void-cleave',
-        );
-      },
-      onCommanderSkillSound: () => this.audio.playCommanderWarCry(),
-      onRebuildSound: () => this.audio.playWarRebuild(),
-      onToast: (msgAr) => this.callbacks.onToast(msgAr),
-      onStateDirty: () => {
-        this.callbacks.onProgressChanged();
-        this.emitHud();
-      },
-    };
+    this.warCallbacks.playerRotY = this.playerRotY;
+    this.warCallbacks.inBossArena = this.inBossArena;
+    return this.warCallbacks;
   }
 
   public isShopBlocked(shopType: ShopType): { blocked: boolean; districtAr?: string } {
@@ -3681,9 +3721,29 @@ export class RawCityEngine {
       this.consumeEnergy(7);
       this.dodgeTimer = 0.34;
       this.dodgeCooldown = 0.72;
-      const fwdX = Math.sin(this.playerRotY);
-      const fwdZ = Math.cos(this.playerRotY);
-      this.dodgeDir.set(fwdX, 0, fwdZ).normalize();
+      const kbForward =
+        (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
+        (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+      const kbStrafe =
+        (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
+        (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+      const forwardInput = THREE.MathUtils.clamp(kbForward + this.virtualMoveY, -1, 1);
+      const strafeInput = THREE.MathUtils.clamp(kbStrafe + this.virtualMoveX, -1, 1);
+      if (Math.hypot(forwardInput, strafeInput) > 0.12) {
+        _camForward.set(-Math.sin(this.cameraYaw), 0, -Math.cos(this.cameraYaw)).normalize();
+        _camRight.set(Math.cos(this.cameraYaw), 0, -Math.sin(this.cameraYaw)).normalize();
+        this.dodgeDir
+          .set(0, 0, 0)
+          .addScaledVector(_camForward, forwardInput)
+          .addScaledVector(_camRight, strafeInput)
+          .normalize();
+        this.playerRotY = Math.atan2(this.dodgeDir.x, this.dodgeDir.z);
+        this.character.root.rotation.y = this.playerRotY;
+      } else {
+        const fwdX = Math.sin(this.playerRotY);
+        const fwdZ = Math.cos(this.playerRotY);
+        this.dodgeDir.set(fwdX, 0, fwdZ).normalize();
+      }
       this.audio.resume();
       this.audio.playDodge();
       this.combatVfx.spawnFootstepDust(
@@ -3926,7 +3986,7 @@ export class RawCityEngine {
       const dist = Math.hypot(dx, dz);
       const bossReach = maxRange + this.firstGuardian.getCombatRadius() * 0.85;
       const dot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
-      if (dist <= bossReach && (isAoe || dot >= (isExecution ? 0.22 : -0.05))) {
+      if (dist <= bossReach && (isAoe || dist <= 2.4 || dot >= (isExecution ? 0.22 : -0.05))) {
         const res = this.firstGuardian.applyHit(
           finalDamage,
           this.playerPos,
@@ -3958,7 +4018,7 @@ export class RawCityEngine {
         const dist = Math.hypot(dx, dz);
         const reach = maxRange + g.radius * 0.9;
         const dot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
-        if (dist <= reach && (isAoe || dot >= (isExecution ? 0.2 : -0.05))) {
+        if (dist <= reach && (isAoe || dist <= g.radius + 1.4 || dot >= (isExecution ? 0.2 : -0.05))) {
           const res = this.giantInvasion.applyHit(
             g.id,
             finalDamage,
@@ -3986,7 +4046,7 @@ export class RawCityEngine {
       const dz = this.trainingDummy.position.z - this.playerPos.z;
       const dist = Math.hypot(dx, dz);
       const dot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
-      if (dist <= maxRange && (isAoe || dot >= Math.max(0.12, minDotRequired))) {
+      if (dist <= maxRange && (isAoe || dist <= 1.25 || dot >= Math.max(0.12, minDotRequired))) {
         hitSomething = true;
         executionHitPos = executionHitPos ?? this.trainingDummy.position;
         this.trainingDummy.triggerHit(isHeavy);
@@ -4003,7 +4063,7 @@ export class RawCityEngine {
         const gDist = Math.hypot(gdx, gdz);
         const gReach = maxRange + evoGuardian.radius * 0.7;
         const gDot = (gdx / Math.max(0.01, gDist)) * fwdX + (gdz / Math.max(0.01, gDist)) * fwdZ;
-        if (gDist <= gReach && (isAoe || gDot >= Math.max(0.05, minDotRequired))) {
+        if (gDist <= gReach && (isAoe || gDist <= 1.25 || gDot >= Math.max(0.05, minDotRequired))) {
           hitSomething = true;
           executionHitPos = executionHitPos ?? evoGuardian.pos;
           this.buildings.triggerEvolutionGuardianBarrierFlash();
@@ -4025,7 +4085,7 @@ export class RawCityEngine {
         const dist = Math.hypot(dx, dz);
         if (dist > maxRange) continue;
         const dot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
-        if (!isAoe && dot < minDotRequired) continue;
+        if (!isAoe && dist > 1.25 && dot < minDotRequired) continue;
 
         const res = this.npcs.applyEnemyHit(
           enemy,
@@ -4065,7 +4125,7 @@ export class RawCityEngine {
         const dist = Math.hypot(dx, dz);
         if (dist > maxRange) continue;
         const dot = (dx / Math.max(0.01, dist)) * fwdX + (dz / Math.max(0.01, dist)) * fwdZ;
-        if (!isAoe && dot < minDotRequired) continue;
+        if (!isAoe && dist > 1.25 && dot < minDotRequired) continue;
         const res = this.customMap.applyEnemyHit(ce, finalDamage, (defeated) => {
           this.coins += defeated.spec.rewardCoins;
           this.grantXp(45);
@@ -4202,8 +4262,11 @@ export class RawCityEngine {
     this.isGrounded = true;
     this.character.root.position.copy(this.playerPos);
     this.character.root.rotation.y = this.playerRotY;
-    this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
-    this.discoveredIds.add(landmark.id);
+    this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
+    if (!this.discoveredIds.has(landmark.id)) {
+      this.discoveredIds.add(landmark.id);
+      this.hudLandmarksDirty = true;
+    }
     this.shadows.syncPlayerZoneTransition(this.playerPos, this.inBossArena);
     this.emitHud();
   }
@@ -4216,7 +4279,7 @@ export class RawCityEngine {
     this.playerVel.set(0, 0, 0);
     this.isGrounded = true;
     this.character.root.position.copy(this.playerPos);
-    this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+    this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
     this.shadows.syncPlayerZoneTransition(this.playerPos, this.inBossArena);
     this.emitHud();
   }
@@ -5045,7 +5108,7 @@ export class RawCityEngine {
     } else if (!rescueActive) {
       this.playerPos.x += this.playerVel.x * delta;
       this.playerPos.z += this.playerVel.z * delta;
-      this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+      this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
       if (this.inBossArena) {
         this.bossArena.resolveArenaConstraints(this.playerPos, 0.38, true);
       }
@@ -5263,7 +5326,7 @@ export class RawCityEngine {
           const overlap = minBossDist - distB;
           this.playerPos.x += (dxB / distB) * overlap;
           this.playerPos.z += (dzB / distB) * overlap;
-          this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+          this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
           this.bossArena.resolveArenaConstraints(this.playerPos, 0.38, true);
           this.character.root.position.copy(this.playerPos);
           if (this.bossBumpCooldown <= 0 && horizSpeed > 0.5) {
@@ -5285,7 +5348,7 @@ export class RawCityEngine {
             const overlap = minGiantDist - distG;
             this.playerPos.x += (dxG / distG) * overlap;
             this.playerPos.z += (dzG / distG) * overlap;
-            this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+            this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
             this.bossArena.resolveArenaConstraints(this.playerPos, 0.38, true);
             this.character.root.position.copy(this.playerPos);
           }
@@ -5339,7 +5402,7 @@ export class RawCityEngine {
         this.mode === 'playing',
         (dmg, label) => this.applyPlayerDamage(dmg, label),
       );
-      this.physics.resolveHorizontal(this.playerPos, 0.38, 1.78);
+      this.physics.resolveHorizontal(this.playerPos, 0.38, 2.08);
       this.character.root.position.copy(this.playerPos);
     }
 
@@ -5480,15 +5543,15 @@ export class RawCityEngine {
           ? Math.min(1, (this.bossGateEntryTimer - 0.95) / 1.4)
           : 0;
       const closeDist = THREE.MathUtils.lerp(2.75, 1.95, this.bossGateEntryPhase === 'opening' ? Math.min(1, this.bossGateEntryTimer / 0.95) * 0.45 : 0.45 + pWalk * 0.55);
-      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.45, this.playerPos.z);
+      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.62, this.playerPos.z);
       _camDesired.set(
         this.playerPos.x + THREE.MathUtils.lerp(0.45, 0.15, pWalk),
-        this.playerPos.y + 1.56,
+        this.playerPos.y + 1.74,
         this.playerPos.z + closeDist,
       );
       _camLookTarget.set(
         0,
-        this.playerPos.y + 1.48,
+        this.playerPos.y + 1.64,
         SURFACE_PORTAL_POS.z - 2.6,
       );
       this.physics.clampCameraRay(_camOrigin, _camDesired, _camClamped, 0.32);
@@ -5521,13 +5584,13 @@ export class RawCityEngine {
         // Beat 1: Tight three-quarter close-up on player issuing the "Arise / أَنهَض" command
         const p = Math.min(1, st / tCommandEnd);
         const distClose = THREE.MathUtils.lerp(1.95, 1.5, p);
-        _camOrigin.set(pPos.x, pPos.y + 1.48, pPos.z);
+        _camOrigin.set(pPos.x, pPos.y + 1.66, pPos.z);
         _camDesired.set(
           pPos.x + fwdX * distClose + rightX * 0.56,
-          pPos.y + 1.46,
+          pPos.y + 1.64,
           pPos.z + fwdZ * distClose + rightZ * 0.56,
         );
-        _camLookTarget.set(pPos.x, pPos.y + 1.48, pPos.z);
+        _camLookTarget.set(pPos.x, pPos.y + 1.66, pPos.z);
       } else if (st < tLowEnd) {
         // Beat 2a: Low ground-angle shot looking past player toward rising shadow tendrils
         const p = (st - tCommandEnd) / (tLowEnd - tCommandEnd);
@@ -5559,10 +5622,10 @@ export class RawCityEngine {
       } else if (st < tVortexEnd) {
         // Beat 3: Over-the-shoulder arm thrust looking directly into the erupting cyan/black shadow vortex
         const p = (st - tOverEnd) / (tVortexEnd - tOverEnd);
-        _camOrigin.set(pPos.x, pPos.y + 1.45, pPos.z);
+        _camOrigin.set(pPos.x, pPos.y + 1.63, pPos.z);
         _camDesired.set(
           pPos.x - fwdX * THREE.MathUtils.lerp(1.55, 1.25, p) + rightX * 0.72,
-          pPos.y + 1.58,
+          pPos.y + 1.74,
           pPos.z - fwdZ * THREE.MathUtils.lerp(1.55, 1.25, p) + rightZ * 0.72,
         );
         _camLookTarget.set(
@@ -5600,9 +5663,9 @@ export class RawCityEngine {
         const p = Math.min(1, (st - tRoarEnd) / (activeSummonSnap.duration - tRoarEnd));
         const cosPitch = Math.cos(this.cameraPitch);
         const stdX = pPos.x + Math.sin(this.cameraYaw) * cosPitch * this.effectiveCamDistance;
-        const stdY = Math.max(pPos.y + 1.5, pPos.y + 1.55 + Math.sin(this.cameraPitch) * this.effectiveCamDistance);
+        const stdY = Math.max(pPos.y + 1.65, pPos.y + 1.74 + Math.sin(this.cameraPitch) * this.effectiveCamDistance);
         const stdZ = pPos.z + Math.cos(this.cameraYaw) * cosPitch * this.effectiveCamDistance;
-        _camOrigin.set(pPos.x, pPos.y + 1.55, pPos.z);
+        _camOrigin.set(pPos.x, pPos.y + 1.74, pPos.z);
         _camDesired.set(
           THREE.MathUtils.lerp(sPos.x - fwdX * 5.0, stdX, p),
           THREE.MathUtils.lerp(sPos.y + 1.65, stdY, p),
@@ -5610,7 +5673,7 @@ export class RawCityEngine {
         );
         _camLookTarget.set(
           THREE.MathUtils.lerp(sPos.x, pPos.x, p),
-          THREE.MathUtils.lerp(sPos.y + 1.9, pPos.y + 1.42, p),
+          THREE.MathUtils.lerp(sPos.y + 1.9, pPos.y + 1.6, p),
           THREE.MathUtils.lerp(sPos.z, pPos.z, p),
         );
       }
@@ -5756,9 +5819,9 @@ export class RawCityEngine {
       const isSwordCloseUp = bState.active && (bState.stage === 'prep' || bState.stage === 'ignite');
       const zoomDist = isSwordCloseUp ? 1.85 : 3.35;
       const sideOffset = isSwordCloseUp ? 0.92 : 1.15;
-      const camHeight = isSwordCloseUp ? 1.46 : 1.95;
+      const camHeight = isSwordCloseUp ? 1.64 : 2.1;
 
-      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.45, this.playerPos.z);
+      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.62, this.playerPos.z);
       _camDesired.set(
         this.playerPos.x + fwdX * (isSwordCloseUp ? 0.95 : -1.55) + rightX * sideOffset,
         this.playerPos.y + camHeight,
@@ -5770,7 +5833,7 @@ export class RawCityEngine {
       }
       _camLookTarget.set(
         THREE.MathUtils.lerp(this.playerPos.x, _brooksBladeWorldTmp.x, isSwordCloseUp ? 0.85 : 0.35),
-        THREE.MathUtils.lerp(this.playerPos.y + 1.35, _brooksBladeWorldTmp.y, isSwordCloseUp ? 0.85 : 0.35),
+        THREE.MathUtils.lerp(this.playerPos.y + 1.52, _brooksBladeWorldTmp.y, isSwordCloseUp ? 0.85 : 0.35),
         THREE.MathUtils.lerp(this.playerPos.z, _brooksBladeWorldTmp.z, isSwordCloseUp ? 0.85 : 0.35),
       );
 
@@ -5816,7 +5879,7 @@ export class RawCityEngine {
             ? 8.4
             : Math.max(2.5, this.effectiveCamDistance - 1.45 * activeCamBlend);
 
-      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.55, this.playerPos.z);
+      _camOrigin.set(this.playerPos.x, this.playerPos.y + 1.74, this.playerPos.z);
       if (bossTransformCamActive) {
         _camOrigin.copy(this.firstGuardian.position);
         _camOrigin.y =
@@ -5859,7 +5922,7 @@ export class RawCityEngine {
           this.firstGuardian.position.z,
         );
       } else {
-        _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.42, this.playerPos.z);
+        _camLookTarget.set(this.playerPos.x, this.playerPos.y + 1.6, this.playerPos.z);
       }
       this.currentLookAt.x = THREE.MathUtils.damp(this.currentLookAt.x, _camLookTarget.x, 16, delta);
       this.currentLookAt.y = THREE.MathUtils.damp(this.currentLookAt.y, _camLookTarget.y, 16, delta);
@@ -5893,7 +5956,7 @@ export class RawCityEngine {
 
     this.hudTimer += delta;
     const hudInterval =
-      this.rescuePhase !== 'idle' || this.shadows.isFoundingExtractionActive() ? 0.032 : 0.08;
+      this.rescuePhase !== 'idle' || this.shadows.isFoundingExtractionActive() ? 0.032 : 0.1;
     if (this.hudTimer >= hudInterval) {
       this.hudTimer = 0;
       this.checkLandmarks();
@@ -5912,6 +5975,7 @@ export class RawCityEngine {
         foundNear = lm;
         if (!this.discoveredIds.has(lm.id)) {
           this.discoveredIds.add(lm.id);
+          this.hudLandmarksDirty = true;
           this.callbacks.onLandmarkDiscovered(lm);
         }
         break;
@@ -6153,13 +6217,26 @@ export class RawCityEngine {
       };
     }
 
+    if (this.hudInventoryDirty) {
+      this.cachedInventoryHud = this.inventory.map((i) => ({ ...i }));
+      this.hudInventoryDirty = false;
+    }
+    if (this.hudLandmarksDirty) {
+      this.cachedDiscoveredIds = Array.from(this.discoveredIds);
+      this.hudLandmarksDirty = false;
+    }
+    if (this.hudMissionsDirty) {
+      this.cachedCompletedMissionIds = Array.from(this.completedMissionIds);
+      this.hudMissionsDirty = false;
+    }
+
     this.callbacks.onHudUpdate({
       districtName: district.arabicName,
       districtArabic: district.subtitle,
       nearbyLandmark: this.inBossArena ? null : this.nearbyLandmark,
       discoveredCount: this.discoveredIds.size,
       totalLandmarks: LANDMARKS.length,
-      discoveredIds: Array.from(this.discoveredIds),
+      discoveredIds: this.cachedDiscoveredIds,
       movementState: this.movementState,
       stamina: this.stamina,
       hp: Math.round(this.hp),
@@ -6196,7 +6273,7 @@ export class RawCityEngine {
       activePrompt,
       speechBubbles,
       npcHealthBars,
-      inventory: this.inventory.map((i) => ({ ...i })),
+      inventory: this.cachedInventoryHud,
       equipped: { ...this.equipped },
       isAttacking: this.character.getIsAttacking(),
       isDodging: this.character.getIsDodging(),
@@ -6215,7 +6292,7 @@ export class RawCityEngine {
       animeComboStrikeCount: this.animeStrikeCount,
       impactFrame: this.impactFrame,
       firstGuardianDefeated: this.firstGuardianDefeated,
-      completedMissionIds: Array.from(this.completedMissionIds),
+      completedMissionIds: this.cachedCompletedMissionIds,
       shadows: this.shadows.getOwnedShadows(),
       summonedShadowIds: this.shadows.getSummonedShadowIds(),
       equippedShadowId: this.shadows.getEquippedShadowId(),

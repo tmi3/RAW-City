@@ -194,6 +194,7 @@ interface WarBossActor {
   telegraphTimer: number;
   telegraphKind: 'none' | 'lava-smash' | 'crimson-dash' | 'dark-pillar';
   telegraphPos: THREE.Vector3;
+  telegraphMesh: THREE.Mesh;
   hitFlashTimer: number;
   targetStructureIdx: number;
   phaseOffset: number;
@@ -319,9 +320,9 @@ export class KingdomWarSystem {
   private readonly rebuildMat: THREE.MeshBasicMaterial;
   private readonly telegraphRingGeo: THREE.RingGeometry;
   private readonly telegraphMat: THREE.MeshBasicMaterial;
-  private readonly telegraphMesh: THREE.Mesh;
 
   private elapsed = 0;
+  private animFrameTick = 0;
   private ambienceTimer = 8;
   private activeBannerTimer = 0;
   private resultBannerTimer = 0;
@@ -392,9 +393,6 @@ export class KingdomWarSystem {
       opacity: 0.55,
       depthWrite: false,
     });
-    this.telegraphMesh = new THREE.Mesh(this.telegraphRingGeo, this.telegraphMat);
-    this.telegraphMesh.visible = false;
-    this.root.add(this.telegraphMesh);
   }
 
   public loadState(saved: KingdomWarSaveState | undefined, nowEpochMs = Date.now()): void {
@@ -580,7 +578,10 @@ export class KingdomWarSystem {
     for (const m of this.monsters) this.root.remove(m.rig.root);
     this.monsters.length = 0;
 
-    for (const b of this.bosses) this.root.remove(b.rig.root);
+    for (const b of this.bosses) {
+      this.root.remove(b.rig.root);
+      this.root.remove(b.telegraphMesh);
+    }
     this.bosses.length = 0;
 
     for (const g of this.guards) this.root.remove(g.rig.root);
@@ -601,20 +602,21 @@ export class KingdomWarSystem {
       p.active = false;
       p.mesh.visible = false;
     }
-    this.telegraphMesh.visible = false;
     this.shadowDiscMesh.count = 0;
   }
 
   private clearWaveEnemiesOnly(): void {
     for (const m of this.monsters) this.root.remove(m.rig.root);
     this.monsters.length = 0;
-    for (const b of this.bosses) this.root.remove(b.rig.root);
+    for (const b of this.bosses) {
+      this.root.remove(b.rig.root);
+      this.root.remove(b.telegraphMesh);
+    }
     this.bosses.length = 0;
     for (const p of this.projectiles) {
       p.active = false;
       p.mesh.visible = false;
     }
-    this.telegraphMesh.visible = false;
   }
 
   private spawnGuards(): void {
@@ -718,6 +720,9 @@ export class KingdomWarSystem {
     const rig = this.modelPool.createWarBossRig(bossId, false);
     rig.root.position.set(x, 0, z);
     this.root.add(rig.root);
+    const telegraphMesh = new THREE.Mesh(this.telegraphRingGeo, this.telegraphMat);
+    telegraphMesh.visible = false;
+    this.root.add(telegraphMesh);
     return {
       spec,
       rig,
@@ -731,6 +736,7 @@ export class KingdomWarSystem {
       telegraphTimer: 0,
       telegraphKind: 'none',
       telegraphPos: new THREE.Vector3(),
+      telegraphMesh,
       hitFlashTimer: 0,
       targetStructureIdx: 0,
       phaseOffset: Math.random() * Math.PI * 2,
@@ -1028,7 +1034,7 @@ export class KingdomWarSystem {
     b.alive = false;
     b.rig.root.visible = false;
     b.telegraphTimer = 0;
-    this.telegraphMesh.visible = false;
+    b.telegraphMesh.visible = false;
     cb.combatVfx.spawnShadowExtractBurst(b.pos, true, true);
 
     if (!this.state.defeatedBossIds.includes(b.spec.id)) {
@@ -1150,9 +1156,18 @@ export class KingdomWarSystem {
           this.ambienceTimer = 9 + Math.random() * 5;
           cb.onDistantArmyAmbience?.();
         }
-        // Animate staged northern ridge army visibly with idle breathing
-        for (const m of this.monsters) {
-          this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt);
+        // Distance-throttle idle animations for distant northern ridge staged army
+        this.animFrameTick = (this.animFrameTick + 1) & 1023;
+        for (let i = 0; i < this.monsters.length; i++) {
+          const m = this.monsters[i];
+          const dx = m.pos.x - cb.playerPos.x;
+          const dz = m.pos.z - cb.playerPos.z;
+          const distSq = dx * dx + dz * dz;
+          if (distSq <= 2500) {
+            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt);
+          } else if (distSq <= 7225 && (i + this.animFrameTick) % 4 === 0) {
+            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt * 4);
+          }
         }
         for (const b of this.bosses) {
           this.modelPool.animateRig(b.rig, 0, 0, this.elapsed, b.phaseOffset, dt);
@@ -1578,15 +1593,23 @@ export class KingdomWarSystem {
       m.rig.root.rotation.y = m.yaw;
 
       const sp = m.swingTimer > 0 ? 1 - m.swingTimer / 0.36 : 0;
-      this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt);
+      const dxCam = m.pos.x - cb.playerPos.x;
+      const dzCam = m.pos.z - cb.playerPos.z;
+      const distSqCam = dxCam * dxCam + dzCam * dzCam;
+      if (distSqCam <= 2025) {
+        this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt);
+      } else if (distSqCam <= 5625 && ((this.animFrameTick + m.targetStructureIdx) & 1) === 0) {
+        this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt * 2);
+      }
     }
   }
 
   private updateWarBosses(dt: number, cb: WarSimulationCallbacks): void {
-    let showTelegraph = false;
-
     for (const b of this.bosses) {
-      if (!b.alive) continue;
+      if (!b.alive) {
+        b.telegraphMesh.visible = false;
+        continue;
+      }
       if (b.attackCooldown > 0) b.attackCooldown = Math.max(0, b.attackCooldown - dt);
       if (b.skillCooldown > 0) b.skillCooldown = Math.max(0, b.skillCooldown - dt);
       if (b.swingTimer > 0) b.swingTimer = Math.max(0, b.swingTimer - dt);
@@ -1594,13 +1617,25 @@ export class KingdomWarSystem {
       // Handle active telegraph skill windup
       if (b.telegraphTimer > 0) {
         b.telegraphTimer = Math.max(0, b.telegraphTimer - dt);
-        showTelegraph = true;
-        this.telegraphMesh.position.set(b.telegraphPos.x, 0.08, b.telegraphPos.z);
-        this.telegraphMesh.scale.setScalar(5.8);
-        this.telegraphMesh.visible = true;
+        b.telegraphMesh.position.set(b.telegraphPos.x, 0.08, b.telegraphPos.z);
+        b.telegraphMesh.scale.setScalar(5.8);
+        b.telegraphMesh.visible = true;
 
         if (b.telegraphTimer === 0) {
-          this.telegraphMesh.visible = false;
+          b.telegraphMesh.visible = false;
+          if (b.telegraphKind === 'crimson-dash') {
+            const dashDx = b.telegraphPos.x - b.pos.x;
+            const dashDz = b.telegraphPos.z - b.pos.z;
+            const dashDist = Math.hypot(dashDx, dashDz);
+            const stopShort = dashDist > 1.6 ? (dashDist - 1.2) / dashDist : 1;
+            b.pos.x = THREE.MathUtils.clamp(b.pos.x + dashDx * stopShort, -82, 86);
+            b.pos.z = THREE.MathUtils.clamp(b.pos.z + dashDz * stopShort, -108, 64);
+            b.pos.y = cb.physics.getGroundAt(b.pos.x, b.pos.z, b.pos.y + 1.2).height;
+            b.yaw = Math.atan2(dashDx, dashDz);
+            b.rig.root.position.copy(b.pos);
+            b.rig.root.rotation.y = b.yaw;
+            b.swingTimer = 0.4;
+          }
           cb.combatVfx.spawnShadowExtractBurst(b.telegraphPos, true, true);
           cb.onBossSkillSound?.(b.spec.id);
           if (b.telegraphKind === 'lava-smash' && this.state.phase === 'attack_active') {
@@ -1619,6 +1654,7 @@ export class KingdomWarSystem {
         continue;
       }
 
+      b.telegraphMesh.visible = false;
       let targetPos: THREE.Vector3;
       let structure: KingdomStructureAnchor | null = null;
       if (b.spec.id === 'war-boss-destruction' && this.state.phase === 'attack_active') {
@@ -1680,10 +1716,6 @@ export class KingdomWarSystem {
 
       const sp = b.swingTimer > 0 ? 1 - b.swingTimer / 0.45 : 0;
       this.modelPool.animateRig(b.rig, moveSpd, sp, this.elapsed, b.phaseOffset, dt);
-    }
-
-    if (!showTelegraph) {
-      this.telegraphMesh.visible = false;
     }
   }
 

@@ -160,18 +160,25 @@ export function buildSyrianCity(
   extraMaterialsToDispose.push(stripeMat);
   const stripeGeo = regGeo(new THREE.PlaneGeometry(0.42, 2.8));
   stripeGeo.rotateX(-Math.PI / 2);
+  const stripePositions: Array<{ x: number; z: number; rotY: number }> = [];
   for (let z = -70; z <= -18; z += 6.5) {
-    const s = new THREE.Mesh(stripeGeo, stripeMat);
-    s.position.set(0, 0.01, z);
-    root.add(s);
+    stripePositions.push({ x: 0, z, rotY: 0 });
   }
-  const ewStripeGeo = regGeo(new THREE.PlaneGeometry(2.8, 0.42));
-  ewStripeGeo.rotateX(-Math.PI / 2);
   for (let x = -32; x <= 48; x += 6.5) {
-    const s = new THREE.Mesh(ewStripeGeo, stripeMat);
-    s.position.set(x, 0.01, -28);
-    root.add(s);
+    stripePositions.push({ x, z: -28, rotY: Math.PI / 2 });
   }
+  const stripeInstanced = new THREE.InstancedMesh(stripeGeo, stripeMat, stripePositions.length);
+  const stripeDummy = new THREE.Object3D();
+  for (let i = 0; i < stripePositions.length; i++) {
+    const sp = stripePositions[i];
+    stripeDummy.position.set(sp.x, 0.01, sp.z);
+    stripeDummy.rotation.set(0, sp.rotY, 0);
+    stripeDummy.updateMatrix();
+    stripeInstanced.setMatrixAt(i, stripeDummy.matrix);
+  }
+  stripeInstanced.instanceMatrix.needsUpdate = true;
+  stripeInstanced.computeBoundingSphere();
+  root.add(stripeInstanced);
 
   // =========================================================================
   // 2. SAHAT AL-YASMIN FOUNTAIN & PLAZA GARDEN (0, 0, 8)

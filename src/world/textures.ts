@@ -23,6 +23,8 @@ export interface ProceduralTextureSet {
   rawBrocadePanel: THREE.CanvasTexture;
   rawBackpackBack: THREE.CanvasTexture;
   rawChestEmblem: THREE.CanvasTexture;
+  auraRingMap: THREE.CanvasTexture;
+  auraParticleMap: THREE.CanvasTexture;
   keffiyehCheckColor: THREE.CanvasTexture;
   clothTailoredColor: THREE.CanvasTexture;
   clothBrocadeVestColor: THREE.CanvasTexture;
@@ -567,165 +569,269 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ctx.restore();
   };
 
-  // 15. RAW Hoodie Ornate Brocade Trim Strip (hood rim, sleeve stripe, cuffs, pocket trim, cargo flaps)
-  const [trimC, trimCtx] = makeCanvas(128, 512);
+  // 15. RAW Hoodie Ornate Brocade Trim Strip (HORIZONTAL 512x128 so u=along-curve, v=across-band)
+  const [trimC, trimCtx] = makeCanvas(512, 128);
   {
     const rand = seededRand(5101);
-    trimCtx.fillStyle = '#202220';
-    trimCtx.fillRect(0, 0, 128, 512);
+    trimCtx.fillStyle = '#222421';
+    trimCtx.fillRect(0, 0, 512, 128);
 
-    // Crisp outer piping edges
-    trimCtx.fillStyle = '#6f736e';
-    trimCtx.fillRect(4, 0, 4, 512);
-    trimCtx.fillRect(120, 0, 4, 512);
-    trimCtx.fillStyle = '#9aa09a';
-    trimCtx.fillRect(11, 0, 2, 512);
-    trimCtx.fillRect(115, 0, 2, 512);
+    // Crisp outer piping borders along top & bottom of the band (v = 0..1)
+    trimCtx.fillStyle = '#6f746e';
+    trimCtx.fillRect(0, 5, 512, 5);
+    trimCtx.fillRect(0, 118, 512, 5);
+    trimCtx.fillStyle = '#bcc2bc';
+    trimCtx.fillRect(0, 13, 512, 3);
+    trimCtx.fillRect(0, 112, 512, 3);
 
-    for (let y = 24; y < 512; y += 44) {
-      const flip = ((y / 44) | 0) % 2 === 0 ? 1 : -1;
+    for (let x = 24; x < 512; x += 44) {
+      const flip = ((x / 44) | 0) % 2 === 0 ? 1 : -1;
       drawPaisleyMotif(
         trimCtx,
+        x,
         64 + flip * 6,
-        y,
-        1.12,
-        flip * 0.45,
-        '#aeb4ae',
-        '#5a5e5a',
+        1.22,
+        flip * 0.45 + Math.PI / 2,
+        '#c8cec8',
+        '#636863',
       );
-      trimCtx.strokeStyle = '#7c817c';
-      trimCtx.lineWidth = 1.6;
+      trimCtx.strokeStyle = '#8b918b';
+      trimCtx.lineWidth = 1.8;
       trimCtx.beginPath();
-      trimCtx.moveTo(22, y + 20);
-      trimCtx.quadraticCurveTo(64, y + 10, 106, y + 20);
+      trimCtx.moveTo(x + 20, 22);
+      trimCtx.quadraticCurveTo(x + 10, 64, x + 20, 106);
       trimCtx.stroke();
     }
-    addMineralGrain(trimCtx, 128, 512, rand, 10, 0);
+    addMineralGrain(trimCtx, 512, 128, rand, 9, 0);
   }
-  const rawBrocadeTrim = configureTexture(trimC, true, aniso, 1, 2);
+  const rawBrocadeTrim = configureTexture(trimC, true, aniso, 2, 1);
   textures.push(rawBrocadeTrim);
 
-  // 16. RAW Brocade Panel (upper/lower hoodie back & cargo pocket brocade accents)
-  const [panelC, panelCtx] = makeCanvas(256, 256);
+  // 16. RAW Brocade Panel (upper/lower hoodie back, shoulders, cuffs & cargo flaps)
+  const [panelC, panelCtx] = makeCanvas(512, 512);
   {
     const rand = seededRand(5202);
-    panelCtx.fillStyle = '#222422';
-    panelCtx.fillRect(0, 0, 256, 256);
-    for (let gy = 26; gy < 256; gy += 48) {
-      for (let gx = 26; gx < 256; gx += 48) {
-        const rot = ((gx + gy) * 0.03) % (Math.PI * 2);
-        drawPaisleyMotif(panelCtx, gx, gy, 1.08, rot, '#a6aca6', '#515551');
+    panelCtx.fillStyle = '#1f211f';
+    panelCtx.fillRect(0, 0, 512, 512);
+
+    // Subtle dark woven gradient
+    const pGrad = panelCtx.createLinearGradient(0, 0, 0, 512);
+    pGrad.addColorStop(0, 'rgba(255,255,255,0.03)');
+    pGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+    panelCtx.fillStyle = pGrad;
+    panelCtx.fillRect(0, 0, 512, 512);
+
+    // Dense interwoven paisley & baroque filigree pattern matching back view
+    for (let gy = 28; gy < 512; gy += 56) {
+      for (let gx = 28; gx < 512; gx += 56) {
+        const rot = (((gx + gy) / 56) % 2 === 0 ? 0.35 : -0.85) + (gx * 0.01);
+        drawPaisleyMotif(panelCtx, gx, gy, 1.38, rot, '#c9cfc9', '#5e635e');
+        drawPaisleyMotif(panelCtx, gx + 28, gy + 28, 0.92, rot + 1.5, '#aeb5ae', '#4d514d');
       }
     }
-    addMineralGrain(panelCtx, 256, 256, rand, 11, 0);
+    // Delicate connecting filigree dots
+    panelCtx.fillStyle = '#b4bab4';
+    for (let i = 0; i < 160; i++) {
+      const dx = rand() * 512;
+      const dy = rand() * 512;
+      panelCtx.beginPath();
+      panelCtx.arc(dx, dy, 1.6, 0, Math.PI * 2);
+      panelCtx.fill();
+    }
+    addMineralGrain(panelCtx, 512, 512, rand, 10, 0);
   }
-  const rawBrocadePanel = configureTexture(panelC, true, aniso, 1, 1);
+  const rawBrocadePanel = configureTexture(panelC, true, aniso, 1.5, 1.5);
   textures.push(rawBrocadePanel);
 
-  // 17. RAW Signature Backpack Back Panel Texture (ornate paisley top & bottom + bold RAW lettering)
+  // 17. RAW Signature Backpack Back Panel Texture (ornate paisley top arch, bold RAW, bottom pyramid crest)
   const [bpC, bpCtx] = makeCanvas(512, 512);
   {
     const rand = seededRand(5303);
     bpCtx.fillStyle = '#2a2c29';
     bpCtx.fillRect(0, 0, 512, 512);
 
-    // Subtle fabric panel shading
+    // Subtle molded panel shading
     const bgG = bpCtx.createLinearGradient(0, 0, 0, 512);
     bgG.addColorStop(0, 'rgba(255,255,255,0.06)');
-    bgG.addColorStop(0.5, 'rgba(0,0,0,0.0)');
-    bgG.addColorStop(1, 'rgba(0,0,0,0.22)');
+    bgG.addColorStop(0.55, 'rgba(0,0,0,0.02)');
+    bgG.addColorStop(1, 'rgba(0,0,0,0.26)');
     bpCtx.fillStyle = bgG;
     bpCtx.fillRect(0, 0, 512, 512);
 
-    // Top ornate paisley crest arch
+    // Top ornate paisley crest arch (matching reference view 3)
     bpCtx.save();
     bpCtx.beginPath();
-    bpCtx.moveTo(46, 138);
-    bpCtx.quadraticCurveTo(256, 24, 466, 138);
-    bpCtx.lineTo(432, 168);
-    bpCtx.quadraticCurveTo(256, 76, 80, 168);
+    bpCtx.moveTo(42, 118);
+    bpCtx.quadraticCurveTo(256, 12, 470, 118);
+    bpCtx.lineTo(426, 146);
+    bpCtx.quadraticCurveTo(256, 72, 86, 146);
     bpCtx.closePath();
     bpCtx.clip();
-    bpCtx.fillStyle = '#242624';
-    bpCtx.fillRect(40, 30, 432, 145);
-    for (let x = 70; x <= 440; x += 38) {
-      for (let y = 55; y <= 155; y += 36) {
-        drawPaisleyMotif(bpCtx, x, y, 0.88, (x + y) * 0.04, '#b8beb8', '#5c615c');
+    bpCtx.fillStyle = '#222422';
+    bpCtx.fillRect(40, 18, 432, 134);
+    for (let x = 68; x <= 444; x += 34) {
+      for (let y = 40; y <= 140; y += 32) {
+        drawPaisleyMotif(bpCtx, x, y, 0.96, (x + y) * 0.04, '#cbd1cb', '#626762');
       }
     }
     bpCtx.restore();
 
-    bpCtx.strokeStyle = '#a3a8a3';
+    bpCtx.strokeStyle = '#c5cbc5';
     bpCtx.lineWidth = 4;
     bpCtx.beginPath();
-    bpCtx.moveTo(46, 138);
-    bpCtx.quadraticCurveTo(256, 24, 466, 138);
+    bpCtx.moveTo(42, 118);
+    bpCtx.quadraticCurveTo(256, 12, 470, 118);
     bpCtx.stroke();
 
-    // Bottom ornate paisley medallion
+    // Bottom pointed paisley medallion (clearly visible on lower rear of backpack)
     bpCtx.save();
     bpCtx.beginPath();
-    bpCtx.moveTo(56, 448);
-    bpCtx.quadraticCurveTo(256, 336, 456, 448);
-    bpCtx.lineTo(456, 492);
-    bpCtx.lineTo(56, 492);
+    bpCtx.moveTo(48, 472);
+    bpCtx.quadraticCurveTo(160, 412, 256, 352);
+    bpCtx.quadraticCurveTo(352, 412, 464, 472);
+    bpCtx.lineTo(464, 504);
+    bpCtx.lineTo(48, 504);
     bpCtx.closePath();
     bpCtx.clip();
-    bpCtx.fillStyle = '#242624';
-    bpCtx.fillRect(50, 340, 412, 160);
-    for (let x = 74; x <= 440; x += 38) {
-      for (let y = 376; y <= 480; y += 34) {
-        drawPaisleyMotif(bpCtx, x, y, 0.9, (x - y) * 0.04, '#b5bbb5', '#585c58');
+    bpCtx.fillStyle = '#222422';
+    bpCtx.fillRect(46, 348, 420, 160);
+    for (let x = 68; x <= 444; x += 34) {
+      for (let y = 368; y <= 496; y += 32) {
+        drawPaisleyMotif(bpCtx, x, y, 0.96, (x - y) * 0.04, '#cbd1cb', '#626762');
       }
     }
     bpCtx.restore();
 
-    bpCtx.strokeStyle = '#9ea39e';
+    bpCtx.strokeStyle = '#c2c8c2';
     bpCtx.lineWidth = 4;
     bpCtx.beginPath();
-    bpCtx.moveTo(56, 448);
-    bpCtx.quadraticCurveTo(256, 336, 456, 448);
+    bpCtx.moveTo(48, 472);
+    bpCtx.quadraticCurveTo(160, 412, 256, 352);
+    bpCtx.quadraticCurveTo(352, 412, 464, 472);
     bpCtx.stroke();
 
-    // Giant Bold "RAW" Typography filled with textured paisley pattern & crisp silver outline
+    // Giant Bold Condensed "RAW" Typography filled with fine textured paisley pattern & crisp silver outline
     const [patC, patCtx] = makeCanvas(128, 128);
-    patCtx.fillStyle = '#6f736f';
+    patCtx.fillStyle = '#5c605c';
     patCtx.fillRect(0, 0, 128, 128);
-    for (let py = 20; py < 128; py += 32) {
-      for (let px = 20; px < 128; px += 32) {
-        drawPaisleyMotif(patCtx, px, py, 0.65, px * 0.08, '#d4dad4', '#404340');
+    for (let py = 16; py < 128; py += 26) {
+      for (let px = 16; px < 128; px += 26) {
+        drawPaisleyMotif(patCtx, px, py, 0.62, px * 0.08, '#e3e8e3', '#3b3e3b');
       }
     }
     const textPat = bpCtx.createPattern(patC, 'repeat');
+    bpCtx.save();
+    bpCtx.translate(256, 246);
+    bpCtx.scale(0.92, 1.32);
     bpCtx.textAlign = 'center';
     bpCtx.textBaseline = 'middle';
-    bpCtx.font = '900 144px "Arial Black", Impact, sans-serif';
-    bpCtx.fillStyle = textPat ?? '#a8aea8';
-    bpCtx.fillText('RAW', 256, 266);
-    bpCtx.lineWidth = 5;
-    bpCtx.strokeStyle = '#c8cec8';
-    bpCtx.strokeText('RAW', 256, 266);
+    bpCtx.font = '900 158px "Arial Black", Impact, sans-serif';
+    bpCtx.fillStyle = textPat ?? '#b2b8b2';
+    bpCtx.fillText('RAW', 0, 0);
+    bpCtx.lineWidth = 4.5;
+    bpCtx.strokeStyle = '#d5dbd5';
+    bpCtx.strokeText('RAW', 0, 0);
+    bpCtx.restore();
+
+    // Subtle stitched horizontal pocket seam across lower backpack
+    bpCtx.strokeStyle = 'rgba(18, 20, 18, 0.72)';
+    bpCtx.lineWidth = 3;
+    bpCtx.beginPath();
+    bpCtx.moveTo(48, 350);
+    bpCtx.lineTo(464, 350);
+    bpCtx.stroke();
 
     addMineralGrain(bpCtx, 512, 512, rand, 10, 0);
   }
   const rawBackpackBack = configureTexture(bpC, true, aniso, 1, 1);
   textures.push(rawBackpackBack);
 
-  // 18. Subtle "RAW" Left-Chest Print Emblem (transparent canvas)
+  // 18. Subtle "RAW" Left-Chest Print Emblem (matte charcoal print like views 1 & 2)
   const [chC, chCtx] = makeCanvas(256, 128);
   {
     chCtx.clearRect(0, 0, 256, 128);
+    chCtx.save();
+    chCtx.translate(128, 66);
+    chCtx.scale(0.88, 1.18);
     chCtx.textAlign = 'center';
     chCtx.textBaseline = 'middle';
-    chCtx.font = '900 66px "Arial Black", Impact, sans-serif';
-    chCtx.fillStyle = 'rgba(72, 76, 73, 0.92)';
-    chCtx.fillText('RAW', 128, 66);
-    chCtx.lineWidth = 2.5;
-    chCtx.strokeStyle = 'rgba(130, 136, 130, 0.52)';
-    chCtx.strokeText('RAW', 128, 66);
+    chCtx.font = '900 74px "Arial Black", Impact, sans-serif';
+    chCtx.fillStyle = 'rgba(24, 26, 24, 0.92)';
+    chCtx.fillText('RAW', 0, 0);
+    chCtx.lineWidth = 2.0;
+    chCtx.strokeStyle = 'rgba(84, 88, 84, 0.45)';
+    chCtx.strokeText('RAW', 0, 0);
+    chCtx.restore();
   }
   const rawChestEmblem = configureTexture(chC, true, aniso, 1, 1);
   textures.push(rawChestEmblem);
+
+  // 18b. Procedural Ground Aura Rune/Mist Ring Texture
+  const [arC, arCtx] = makeCanvas(512, 512);
+  {
+    arCtx.clearRect(0, 0, 512, 512);
+    const cx = 256;
+    const cy = 256;
+
+    // Soft ethereal outer glow
+    const radG = arCtx.createRadialGradient(cx, cy, 42, cx, cy, 248);
+    radG.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    radG.addColorStop(0.42, 'rgba(220, 232, 255, 0.24)');
+    radG.addColorStop(0.68, 'rgba(255, 255, 255, 0.52)');
+    radG.addColorStop(0.84, 'rgba(200, 220, 255, 0.18)');
+    radG.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    arCtx.fillStyle = radG;
+    arCtx.fillRect(0, 0, 512, 512);
+
+    // Crisp inner & outer geometric energy circles
+    arCtx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    arCtx.lineWidth = 3;
+    arCtx.beginPath();
+    arCtx.arc(cx, cy, 172, 0, Math.PI * 2);
+    arCtx.stroke();
+
+    arCtx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    arCtx.lineWidth = 2;
+    arCtx.setLineDash([16, 12]);
+    arCtx.beginPath();
+    arCtx.arc(cx, cy, 202, 0, Math.PI * 2);
+    arCtx.stroke();
+    arCtx.setLineDash([]);
+
+    // Ornate 8-point subtle directional ticks
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const r0 = i % 2 === 0 ? 148 : 162;
+      const r1 = i % 2 === 0 ? 216 : 190;
+      arCtx.strokeStyle = i % 2 === 0 ? 'rgba(255,255,255,0.68)' : 'rgba(255,255,255,0.34)';
+      arCtx.lineWidth = i % 2 === 0 ? 2.6 : 1.5;
+      arCtx.beginPath();
+      arCtx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      arCtx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      arCtx.stroke();
+    }
+  }
+  const auraRingMap = configureTexture(arC, true, aniso, 1, 1);
+  auraRingMap.wrapS = THREE.ClampToEdgeWrapping;
+  auraRingMap.wrapT = THREE.ClampToEdgeWrapping;
+  textures.push(auraRingMap);
+
+  // 18c. Soft Radial Glow Sprite Texture for Aura Particles
+  const [apC, apCtx] = makeCanvas(128, 128);
+  {
+    apCtx.clearRect(0, 0, 128, 128);
+    const pg = apCtx.createRadialGradient(64, 64, 2, 64, 64, 60);
+    pg.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    pg.addColorStop(0.28, 'rgba(235, 245, 255, 0.78)');
+    pg.addColorStop(0.65, 'rgba(180, 210, 255, 0.22)');
+    pg.addColorStop(1, 'rgba(180, 210, 255, 0)');
+    apCtx.fillStyle = pg;
+    apCtx.fillRect(0, 0, 128, 128);
+  }
+  const auraParticleMap = configureTexture(apC, true, aniso, 1, 1);
+  auraParticleMap.wrapS = THREE.ClampToEdgeWrapping;
+  auraParticleMap.wrapT = THREE.ClampToEdgeWrapping;
+  textures.push(auraParticleMap);
 
   // 19. Woven Keffiyeh / Shemagh Checkered Pattern (multiplied with headwearHex)
   const [kefC, kefCtx] = makeCanvas(256, 256);
@@ -826,6 +932,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     rawBrocadePanel,
     rawBackpackBack,
     rawChestEmblem,
+    auraRingMap,
+    auraParticleMap,
     keffiyehCheckColor,
     clothTailoredColor,
     clothBrocadeVestColor,

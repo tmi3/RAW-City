@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimeComboOverlay } from './components/AnimeComboOverlay';
 import { BossRewardModal } from './components/BossRewardModal';
 import { CityMapModal } from './components/CityMapModal';
@@ -35,6 +35,7 @@ import {
   FloatingDamageEvent,
   GameItem,
   GameSettings,
+  GuardOrder,
   HudSnapshot,
   LandmarkInfo,
   NpcDialogueData,
@@ -827,6 +828,83 @@ export default function App() {
     showSaveToast('تم مسح التقدم المحفوظ');
   }, [showSaveToast]);
 
+  const handleOpenMap = useCallback(() => {
+    setShowInventory(false);
+    setShowShadows(false);
+    setShowMap(true);
+    engineRef.current?.setMode('paused');
+  }, []);
+
+  const handleOpenInventory = useCallback(() => {
+    setShowMap(false);
+    setShowShadows(false);
+    setShowInventory(true);
+    engineRef.current?.setMode('paused');
+  }, []);
+
+  const handleOpenShadows = useCallback(() => {
+    setShowMap(false);
+    setShowInventory(false);
+    setShowShadows(true);
+    engineRef.current?.setMode('paused');
+  }, []);
+
+  const handleQuickSummonShadow = useCallback(() => {
+    engineRef.current?.toggleSummonAllShadows();
+    performSave(true);
+  }, [performSave]);
+
+  const handleOpenSettings = useCallback(() => setShowSettings(true), []);
+  const handleInteractWorld = useCallback(() => engineRef.current?.interactWorld(), []);
+  const handleExtractShadow = useCallback(() => engineRef.current?.extractNearestShadow(), []);
+  const handleExitBuilding = useCallback(() => engineRef.current?.exitCurrentBuilding(), []);
+  const handleClaimStarterChest = useCallback(
+    (equipImmediately: boolean) => engineRef.current?.claimStarterChest(equipImmediately),
+    [],
+  );
+  const handleTriggerAttack = useCallback(() => engineRef.current?.triggerSwordAttack(), []);
+  const handleTriggerSpecial = useCallback(() => engineRef.current?.triggerSpecialAbility(), []);
+  const handleTriggerGuardianCombo = useCallback(
+    () => engineRef.current?.triggerHoodieAbility(),
+    [],
+  );
+  const handleTriggerDodge = useCallback(() => engineRef.current?.triggerDodge(), []);
+  const handleManualSave = useCallback(() => performSave(false), [performSave]);
+  const handleSetWarGuardOrder = useCallback(
+    (order: GuardOrder) => {
+      engineRef.current?.setWarGuardOrder(order);
+      performSave(true);
+    },
+    [performSave],
+  );
+  const handleOpenDeveloperStudioPaused = useCallback(() => {
+    setShowDeveloperStudio(true);
+    engineRef.current?.setMode('paused');
+  }, []);
+  const handleVirtualMove = useCallback(
+    (x: number, y: number) => engineRef.current?.setVirtualMove(x, y),
+    [],
+  );
+  const handleVirtualSprint = useCallback(
+    (s: boolean) => engineRef.current?.setVirtualSprint(s),
+    [],
+  );
+  const handleLookDelta = useCallback(
+    (dx: number, dy: number) => engineRef.current?.addVirtualLookDelta(dx, dy),
+    [],
+  );
+  const handleTriggerJump = useCallback(() => engineRef.current?.triggerJump(), []);
+
+  const worldModeLabel = useMemo(() => {
+    if (activeWorldSession.kind === 'private_map') {
+      return `خريطة خاصة · ${activeWorldSession.entry.preview.ownerName} (${activeWorldSession.entry.preview.publishedVersion})`;
+    }
+    if (activeWorldSession.kind === 'dev_test') {
+      return `وضع اختبار التعديلات · مراجعة #${activeWorldSession.draft.revision}`;
+    }
+    return null;
+  }, [activeWorldSession]);
+
   return (
     <div dir="rtl" className="relative w-full h-full overflow-hidden bg-[#0e0d0b]">
       {/* Dedicated isolated WebGL canvas container */}
@@ -884,62 +962,30 @@ export default function App() {
             saveFeedback={saveFeedback}
             collectedNotice={collectedNotice}
             floatingDamages={floatingDamages}
-            worldModeLabel={
-              activeWorldSession.kind === 'private_map'
-                ? `خريطة خاصة · ${activeWorldSession.entry.preview.ownerName} (${activeWorldSession.entry.preview.publishedVersion})`
-                : activeWorldSession.kind === 'dev_test'
-                  ? `وضع اختبار التعديلات · مراجعة #${activeWorldSession.draft.revision}`
-                  : null
-            }
+            worldModeLabel={worldModeLabel}
             onOpenDeveloperStudio={
               activeWorldSession.kind === 'dev_test' || collabSession
-                ? () => {
-                    setShowDeveloperStudio(true);
-                    engineRef.current?.setMode('paused');
-                  }
+                ? handleOpenDeveloperStudioPaused
                 : undefined
             }
             onResume={handleResume}
             onPause={handlePause}
-            onOpenMap={() => {
-              setShowInventory(false);
-              setShowShadows(false);
-              setShowMap(true);
-              engineRef.current?.setMode('paused');
-            }}
-            onOpenInventory={() => {
-              setShowMap(false);
-              setShowShadows(false);
-              setShowInventory(true);
-              engineRef.current?.setMode('paused');
-            }}
-            onOpenShadows={() => {
-              setShowMap(false);
-              setShowInventory(false);
-              setShowShadows(true);
-              engineRef.current?.setMode('paused');
-            }}
-            onQuickSummonShadow={() => {
-              engineRef.current?.toggleSummonAllShadows();
-              performSave(true);
-            }}
-            onOpenSettings={() => setShowSettings(true)}
-            onInteractWorld={() => engineRef.current?.interactWorld()}
-            onExtractShadow={() => engineRef.current?.extractNearestShadow()}
-            onExitBuilding={() => engineRef.current?.exitCurrentBuilding()}
-            onClaimStarterChest={(equipImmediately) =>
-              engineRef.current?.claimStarterChest(equipImmediately)
-            }
-            onTriggerAttack={() => engineRef.current?.triggerSwordAttack()}
-            onTriggerSpecial={() => engineRef.current?.triggerSpecialAbility()}
-            onTriggerGuardianCombo={() => engineRef.current?.triggerHoodieAbility()}
-            onTriggerDodge={() => engineRef.current?.triggerDodge()}
-            onManualSave={() => performSave(false)}
+            onOpenMap={handleOpenMap}
+            onOpenInventory={handleOpenInventory}
+            onOpenShadows={handleOpenShadows}
+            onQuickSummonShadow={handleQuickSummonShadow}
+            onOpenSettings={handleOpenSettings}
+            onInteractWorld={handleInteractWorld}
+            onExtractShadow={handleExtractShadow}
+            onExitBuilding={handleExitBuilding}
+            onClaimStarterChest={handleClaimStarterChest}
+            onTriggerAttack={handleTriggerAttack}
+            onTriggerSpecial={handleTriggerSpecial}
+            onTriggerGuardianCombo={handleTriggerGuardianCombo}
+            onTriggerDodge={handleTriggerDodge}
+            onManualSave={handleManualSave}
             onReturnToMenu={handleReturnToMenu}
-            onSetWarGuardOrder={(order) => {
-              engineRef.current?.setWarGuardOrder(order);
-              performSave(true);
-            }}
+            onSetWarGuardOrder={handleSetWarGuardOrder}
           />
 
           {isMobileControls &&
@@ -961,25 +1007,17 @@ export default function App() {
             !bossRewards && (
               <MobileControls
                 hud={hud}
-                onMove={(x, y) => engineRef.current?.setVirtualMove(x, y)}
-                onSprint={(s) => engineRef.current?.setVirtualSprint(s)}
-                onLookDelta={(dx, dy) => engineRef.current?.addVirtualLookDelta(dx, dy)}
-                onAttack={() => engineRef.current?.triggerSwordAttack()}
-                onSpecial={() => engineRef.current?.triggerSpecialAbility()}
-                onGuardianCombo={() => engineRef.current?.triggerHoodieAbility()}
-                onDodge={() => engineRef.current?.triggerDodge()}
-                onJump={() => engineRef.current?.triggerJump()}
-                onInteract={() => engineRef.current?.interactWorld()}
-                onOpenShadows={() => {
-                  setShowMap(false);
-                  setShowInventory(false);
-                  setShowShadows(true);
-                  engineRef.current?.setMode('paused');
-                }}
-                onQuickSummonShadow={() => {
-                  engineRef.current?.toggleSummonAllShadows();
-                  performSave(true);
-                }}
+                onMove={handleVirtualMove}
+                onSprint={handleVirtualSprint}
+                onLookDelta={handleLookDelta}
+                onAttack={handleTriggerAttack}
+                onSpecial={handleTriggerSpecial}
+                onGuardianCombo={handleTriggerGuardianCombo}
+                onDodge={handleTriggerDodge}
+                onJump={handleTriggerJump}
+                onInteract={handleInteractWorld}
+                onOpenShadows={handleOpenShadows}
+                onQuickSummonShadow={handleQuickSummonShadow}
               />
             )}
         </>

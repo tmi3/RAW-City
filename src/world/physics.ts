@@ -7,13 +7,21 @@ function cellKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
 }
 
+type StampedColliderBox = ColliderBox & { _qs?: number };
+
 export class CollisionWorld {
-  private grid = new Map<string, ColliderBox[]>();
-  private allBoxes: ColliderBox[] = [];
+  private grid = new Map<string, StampedColliderBox[]>();
+  private allBoxes: StampedColliderBox[] = [];
   private ramps: RampSurface[] = [];
   private playBounds = { minX: -84, maxX: 88, minZ: -76, maxZ: 66 };
   private minCameraY = 0.45;
   private floorDefaultY = 0;
+  private queryStamp = 0;
+  private readonly groundQueryBuf: ColliderBox[] = [];
+  private readonly horizQueryBuf: ColliderBox[] = [];
+  private readonly camQueryBuf: ColliderBox[] = [];
+  private readonly blockQueryBuf: ColliderBox[] = [];
+  private readonly repulseQueryBuf: ColliderBox[] = [];
 
   public getPlayBounds() {
     return this.playBounds;
@@ -95,13 +103,20 @@ export class CollisionWorld {
     this.ramps.push(ramp);
   }
 
-  private queryNearby(x: number, z: number, radius: number): ColliderBox[] {
+  private queryNearby(x: number, z: number, radius: number, out: ColliderBox[]): ColliderBox[] {
+    out.length = 0;
+    this.queryStamp += 1;
+    if (this.queryStamp > 1_000_000_000) {
+      this.queryStamp = 1;
+      for (let i = 0; i < this.allBoxes.length; i++) {
+        this.allBoxes[i]._qs = 0;
+      }
+    }
+    const stamp = this.queryStamp;
     const minCX = Math.floor((x - radius) / CELL_SIZE);
     const maxCX = Math.floor((x + radius) / CELL_SIZE);
     const minCZ = Math.floor((z - radius) / CELL_SIZE);
     const maxCZ = Math.floor((z + radius) / CELL_SIZE);
-    const result: ColliderBox[] = [];
-    const seen = new Set<ColliderBox>();
 
     for (let cx = minCX; cx <= maxCX; cx++) {
       for (let cz = minCZ; cz <= maxCZ; cz++) {
@@ -109,14 +124,14 @@ export class CollisionWorld {
         if (!list) continue;
         for (let i = 0; i < list.length; i++) {
           const b = list[i];
-          if (!seen.has(b)) {
-            seen.add(b);
-            result.push(b);
+          if (b._qs !== stamp) {
+            b._qs = stamp;
+            out.push(b);
           }
         }
       }
     }
-    return result;
+    return out;
   }
 
   /**
@@ -154,7 +169,7 @@ export class CollisionWorld {
     }
 
     // Check platform/solid box tops
-    const nearby = this.queryNearby(x, z, 0.5);
+    const nearby = this.queryNearby(x, z, 0.5, this.groundQueryBuf);
     for (let i = 0; i < nearby.length; i++) {
       const b = nearby[i];
       if (x >= b.minX - 0.15 && x <= b.maxX + 0.15 && z >= b.minZ - 0.15 && z <= b.maxZ + 0.15) {
@@ -181,7 +196,7 @@ export class CollisionWorld {
     pos.x = Math.max(this.playBounds.minX, Math.min(this.playBounds.maxX, pos.x));
     pos.z = Math.max(this.playBounds.minZ, Math.min(this.playBounds.maxZ, pos.z));
 
-    const nearby = this.queryNearby(pos.x, pos.z, radius + 1.0);
+    const nearby = this.queryNearby(pos.x, pos.z, radius + 1.0, this.horizQueryBuf);
     const footY = pos.y + stepHeight;
     const headY = pos.y + playerHeight;
 
@@ -245,7 +260,7 @@ export class CollisionWorld {
 
     const midX = (origin.x + desired.x) * 0.5;
     const midZ = (origin.z + desired.z) * 0.5;
-    const candidates = this.queryNearby(midX, midZ, maxDist * 0.6 + 2);
+    const candidates = this.queryNearby(midX, midZ, maxDist * 0.6 + 2, this.camQueryBuf);
 
     let bestT = 1.0;
     for (let i = 0; i < candidates.length; i++) {
@@ -322,7 +337,7 @@ export class CollisionWorld {
       return true;
     }
 
-    const nearby = this.queryNearby(x, z, radius + 0.6);
+    const nearby = this.queryNearby(x, z, radius + 0.6, this.blockQueryBuf);
     const footY = y + stepHeight;
     const headY = y + height;
 
@@ -396,7 +411,7 @@ export class CollisionWorld {
     out.z = 0;
     out.minClearance = bufferRadius;
 
-    const nearby = this.queryNearby(x, z, bufferRadius + 0.6);
+    const nearby = this.queryNearby(x, z, bufferRadius + 0.6, this.repulseQueryBuf);
     const footY = y + 0.42;
     const headY = y + 1.72;
 

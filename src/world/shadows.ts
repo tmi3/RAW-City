@@ -889,10 +889,33 @@ export class ShadowSystem {
     }
   }
 
+  private readonly rescueOverrideBuf: RescueControlOverride = {
+    active: false,
+    phase: 'approaching',
+    transformed: false,
+    carrying: false,
+    wingWorldPos: new THREE.Vector3(),
+    wingYaw: 0,
+    wingPitch: 0,
+    wingBank: 0,
+    flapSpeed: 1,
+  };
+
   public setRescueControlOverride(override: RescueControlOverride | null): void {
-    this.rescueOverride = override
-      ? { ...override, wingWorldPos: override.wingWorldPos.clone() }
-      : null;
+    if (!override) {
+      this.rescueOverride = null;
+      return;
+    }
+    this.rescueOverrideBuf.active = override.active;
+    this.rescueOverrideBuf.phase = override.phase;
+    this.rescueOverrideBuf.transformed = override.transformed;
+    this.rescueOverrideBuf.carrying = override.carrying;
+    this.rescueOverrideBuf.wingWorldPos.copy(override.wingWorldPos);
+    this.rescueOverrideBuf.wingYaw = override.wingYaw;
+    this.rescueOverrideBuf.wingPitch = override.wingPitch;
+    this.rescueOverrideBuf.wingBank = override.wingBank;
+    this.rescueOverrideBuf.flapSpeed = override.flapSpeed;
+    this.rescueOverride = this.rescueOverrideBuf;
   }
 
   public getSupportShadowWorldPos(out: THREE.Vector3): boolean {

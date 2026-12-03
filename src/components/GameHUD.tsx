@@ -69,7 +69,7 @@ interface GameHUDProps {
   onOpenDeveloperStudio?: () => void;
 }
 
-export const GameHUD: React.FC<GameHUDProps> = ({
+const GameHUDInner: React.FC<GameHUDProps> = ({
   hud,
   settings,
   isPaused,
@@ -153,7 +153,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* Projected Screen-Space Floating Damage Numbers, NPC Speech Bubbles & Health Bars */}
       {!isPaused && !extractionActive && !cinematicHidden && (
         <div className="fixed inset-0 z-10 pointer-events-none overflow-hidden">
-          {!hud.inBossArena && hud.towerBeaconScreen && (
+          {!hud.inBossArena && !hud.bossGateEntering && hud.towerBeaconScreen && (
             <div
               data-testid="tower-beacon-marker"
               style={{
@@ -161,10 +161,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 top: `${hud.towerBeaconScreen.y}px`,
                 transform: 'translate(-50%, -50%)',
               }}
-              className={`absolute px-2.5 py-1 rounded-full border backdrop-blur-sm flex items-center gap-1.5 shadow-[0_0_18px_rgba(56,217,255,0.45)] ${
+              className={`absolute px-2.5 py-1 rounded-full border flex items-center gap-1.5 shadow-[0_0_18px_rgba(56,217,255,0.45)] ${
                 hud.towerBeaconScreen.onScreen
-                  ? 'bg-[#081726]/82 border-[#38d9ff]/80 text-[#9ff4ff]'
-                  : 'bg-[#081726]/72 border-[#38d9ff]/55 text-[#7ad9f5] opacity-90'
+                  ? 'bg-[#081726]/92 border-[#38d9ff]/80 text-[#9ff4ff]'
+                  : 'bg-[#081726]/86 border-[#38d9ff]/55 text-[#7ad9f5] opacity-90'
               }`}
             >
               <Sparkles className="w-3 h-3 text-[#38d9ff] shrink-0" />
@@ -235,25 +235,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="absolute px-2 py-0.5 rounded bg-[#0e1726]/85 border border-[#3b8eff]/50 text-[10px] font-bold text-[#7ec5ff] whitespace-nowrap"
             >
               هدية الزعيم
-            </div>
-          )}
-
-          {hud.towerBeaconScreen && !hud.inBossArena && !hud.bossGateEntering && (
-            <div
-              style={{
-                left: `${hud.towerBeaconScreen.x}px`,
-                top: `${hud.towerBeaconScreen.y}px`,
-                transform: 'translate(-50%, -100%)',
-              }}
-              className="absolute px-2 py-1 rounded-md bg-[#0a1324]/88 border border-[#38d9ff]/70 flex items-center gap-1.5 shadow-lg"
-            >
-              <span className="w-2 h-2 rounded-sm bg-[#38d9ff] shrink-0" />
-              <span className="text-[10px] font-extrabold text-[#9ef3ff] whitespace-nowrap">
-                برج الزعيم
-              </span>
-              <span className="text-[10px] font-mono-tabular font-bold text-[#e0f7ff] whitespace-nowrap">
-                {hud.towerBeaconScreen.distance}م
-              </span>
             </div>
           )}
 
@@ -1080,3 +1061,5 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     </>
   );
 };
+
+export const GameHUD = React.memo(GameHUDInner);

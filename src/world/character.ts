@@ -128,15 +128,30 @@ export class PlayerCharacter {
 
   private readonly hoodieClothMeshes: THREE.Mesh[] = [];
   private readonly hoodieRibMeshes: THREE.Mesh[] = [];
+  private readonly hoodieWaistbandMeshes: THREE.Mesh[] = [];
   private readonly rawSignatureExtras: THREE.Object3D[] = [];
   private readonly guardianExtras: THREE.Object3D[] = [];
   private readonly guardianHunterExtras: THREE.Object3D[] = [];
   private readonly proHoodieExtras: THREE.Object3D[] = [];
   private readonly drawstringMeshes: THREE.Mesh[] = [];
-  private readonly cargoStrapMeshes: Array<{ mesh: THREE.Mesh; side: 1 | -1 }> = [];
+  private readonly cargoStrapMeshes: Array<{ mesh: THREE.Mesh; side: 1 | -1; offset: number }> = [];
   private backpackGroup!: THREE.Group;
+  private hoodRimMesh!: THREE.Mesh;
   private leftUpperLid!: THREE.Mesh;
   private rightUpperLid!: THREE.Mesh;
+  private readonly auraShaderMat: THREE.ShaderMaterial;
+  private readonly auraGroundMesh: THREE.Mesh;
+  private readonly auraGroundMat: THREE.MeshBasicMaterial;
+  private readonly auraParticles: THREE.Points;
+  private readonly auraParticleMat: THREE.PointsMaterial;
+  private readonly auraParticlePositions: Float32Array;
+  private readonly auraParticleSeeds: Array<{
+    angle: number;
+    speed: number;
+    radius: number;
+    phase: number;
+  }> = [];
+  private auraActivityBoost = 1.0;
   private readonly guardianMotes: Array<{
     mesh: THREE.Mesh;
     angleOffset: number;
@@ -168,6 +183,7 @@ export class PlayerCharacter {
 
   private readonly defaultHoodieMat: THREE.MeshPhysicalMaterial;
   private readonly defaultRibMat: THREE.MeshStandardMaterial;
+  private readonly plainRibMat: THREE.MeshStandardMaterial;
   private readonly rawTrimMat: THREE.MeshStandardMaterial;
   private readonly rawPanelMat: THREE.MeshStandardMaterial;
   private readonly trouserMat: THREE.MeshStandardMaterial;
@@ -236,6 +252,8 @@ export class PlayerCharacter {
       return m;
     };
 
+    // Make the hero taller with commanding athletic proportions (~2.10m head / ~2.22m hood peak)
+    this.visualRoot.scale.set(1.07, 1.15, 1.07);
     this.root.add(this.visualRoot);
 
     // Realistic PBR skin, woven fabric, neoprene mask, leather & sneaker materials (smooth shaded)
@@ -319,23 +337,32 @@ export class PlayerCharacter {
     );
     this.defaultHoodieMat = regMat(
       new THREE.MeshPhysicalMaterial({
-        color: 0x242624,
+        color: 0x282a27,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.009,
         roughness: 0.87,
         metalness: 0.02,
         sheen: 0.34,
         sheenRoughness: 0.82,
-        sheenColor: new THREE.Color(0x525652),
+        sheenColor: new THREE.Color(0x555955),
       }),
     );
     this.defaultRibMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1e201d,
+        color: 0xffffff,
         map: textures.rawBrocadeTrim,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.009,
-        roughness: 0.84,
+        roughness: 0.82,
+        metalness: 0.04,
+      }),
+    );
+    this.plainRibMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x20221f,
+        bumpMap: textures.fabricWeaveBump,
+        bumpScale: 0.01,
+        roughness: 0.9,
         metalness: 0.02,
       }),
     );
@@ -344,8 +371,8 @@ export class PlayerCharacter {
         map: textures.rawBrocadeTrim,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.008,
-        roughness: 0.78,
-        metalness: 0.05,
+        roughness: 0.76,
+        metalness: 0.06,
       }),
     );
     this.rawPanelMat = regMat(
@@ -353,8 +380,11 @@ export class PlayerCharacter {
         map: textures.rawBrocadePanel,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.008,
-        roughness: 0.8,
-        metalness: 0.04,
+        roughness: 0.78,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     );
     const chestEmblemMat = regMat(
@@ -443,7 +473,7 @@ export class PlayerCharacter {
     );
     this.trouserMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x222421,
+        color: 0x232522,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.0085,
         roughness: 0.84,
@@ -452,36 +482,36 @@ export class PlayerCharacter {
     );
     this.sneakerUpperMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x6f726f,
+        color: 0x7d817d,
         bumpMap: textures.fabricWeaveBump,
         bumpScale: 0.005,
-        roughness: 0.56,
+        roughness: 0.54,
         metalness: 0.04,
       }),
     );
     this.sneakerOverlayMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x1d1f1d,
-        roughness: 0.48,
+        color: 0x181a18,
+        roughness: 0.46,
         metalness: 0.06,
       }),
     );
     this.sneakerMidsoleMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x868986,
+        color: 0xa4a8a4,
         roughness: 0.68,
         metalness: 0.02,
       }),
     );
     const laceMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x2a2c2b,
+        color: 0x1c1d1c,
         roughness: 0.82,
       }),
     );
     const outsoleMat = regMat(
       new THREE.MeshStandardMaterial({
-        color: 0x161716,
+        color: 0x141514,
         roughness: 0.88,
         metalness: 0.02,
       }),
@@ -497,7 +527,7 @@ export class PlayerCharacter {
     };
 
     // Ground-projected Contact Shadow
-    const shadowGeo = regGeo(new THREE.PlaneGeometry(1.08, 1.08));
+    const shadowGeo = regGeo(new THREE.PlaneGeometry(1.12, 1.12));
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = regMat(
       new THREE.MeshBasicMaterial({
@@ -509,7 +539,138 @@ export class PlayerCharacter {
     );
     this.contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
     this.contactShadow.position.y = 0.025;
+    this.contactShadow.scale.setScalar(1.16);
     this.root.add(this.contactShadow);
+
+    // =========================================================================
+    // ETHEREAL CHARACTER AURA (Ground Halo + GLSL Rising Wisps + Floating Motes)
+    // =========================================================================
+    const auraGroundGeo = regGeo(new THREE.PlaneGeometry(1.68, 1.68));
+    auraGroundGeo.rotateX(-Math.PI / 2);
+    this.auraGroundMat = regMat(
+      new THREE.MeshBasicMaterial({
+        map: textures.auraRingMap,
+        color: 0x8fa6ff,
+        transparent: true,
+        opacity: 0.44,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.auraGroundMesh = new THREE.Mesh(auraGroundGeo, this.auraGroundMat);
+    this.auraGroundMesh.position.y = 0.034;
+    this.auraGroundMesh.renderOrder = 2;
+    this.root.add(this.auraGroundMesh);
+
+    const auraShellGeo = regGeo(
+      buildSculptedLathe(
+        [
+          [0.36, 0.08],
+          [0.35, 0.45],
+          [0.38, 0.92],
+          [0.44, 1.38],
+          [0.41, 1.68],
+          [0.31, 1.92],
+          [0.2, 2.08],
+        ],
+        28,
+        1.08,
+        0.96,
+      ),
+    );
+    this.auraShaderMat = regMat(
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: 1.0 },
+          uCoreColor: { value: new THREE.Color(0x6d84ff) },
+          uEdgeColor: { value: new THREE.Color(0xcde0ff) },
+        },
+        vertexShader: `
+          uniform float uTime;
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+
+          void main() {
+            vUv = uv;
+            float angle = atan(position.z, position.x);
+            float wave = sin(uv.y * 9.0 - uTime * 3.1 + angle * 3.0) * 0.018
+                       + cos(uv.y * 5.0 - uTime * 2.2 - angle * 2.0) * 0.012;
+            vec3 displaced = position + normal * wave * smoothstep(0.0, 0.35, uv.y);
+            vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
+            vNormal = normalize(mat3(modelMatrix) * normal);
+            vViewDir = normalize(cameraPosition - worldPos.xyz);
+            gl_Position = projectionMatrix * viewMatrix * worldPos;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uIntensity;
+          uniform vec3 uCoreColor;
+          uniform vec3 uEdgeColor;
+          varying vec2 vUv;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+
+          void main() {
+            float ndotv = abs(dot(normalize(vNormal), normalize(vViewDir)));
+            float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), 2.15);
+
+            float flow1 = 0.5 + 0.5 * sin(vUv.x * 18.8495 - uTime * 1.4 + vUv.y * 7.0);
+            float flow2 = 0.5 + 0.5 * cos(vUv.x * 31.4159 + uTime * 2.1 - vUv.y * 12.0);
+            float wisps = pow(flow1 * 0.55 + flow2 * 0.45, 1.55);
+
+            float vFade = smoothstep(0.02, 0.24, vUv.y) * smoothstep(1.0, 0.42, vUv.y);
+            float alpha = fresnel * (0.28 + 0.72 * wisps) * vFade * 0.52 * uIntensity;
+            vec3 col = mix(uCoreColor, uEdgeColor, clamp(wisps * 0.75 + fresnel * 0.35, 0.0, 1.0));
+            gl_FragColor = vec4(col * alpha * 1.35, alpha);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    );
+    const auraShellMesh = new THREE.Mesh(auraShellGeo, this.auraShaderMat);
+    auraShellMesh.renderOrder = 3;
+    this.visualRoot.add(auraShellMesh);
+
+    const particleCount = 34;
+    this.auraParticlePositions = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount; i++) {
+      this.auraParticleSeeds.push({
+        angle: (i / particleCount) * Math.PI * 2 + (i % 3) * 0.4,
+        speed: 0.34 + (i % 5) * 0.07,
+        radius: 0.32 + (i % 4) * 0.075,
+        phase: (i / particleCount) * 1.9,
+      });
+    }
+    const auraParticleGeo = regGeo(new THREE.BufferGeometry());
+    auraParticleGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.auraParticlePositions, 3),
+    );
+    this.auraParticleMat = regMat(
+      new THREE.PointsMaterial({
+        map: textures.auraParticleMap,
+        color: 0xb6ccff,
+        size: 0.135,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.auraParticles = new THREE.Points(auraParticleGeo, this.auraParticleMat);
+    this.auraParticles.frustumCulled = false;
+    this.auraParticles.renderOrder = 4;
+    this.visualRoot.add(this.auraParticles);
 
     // =========================================================================
     // HIPS / PELVIS (Contoured Baggy Cargo Pants Waist)
@@ -582,58 +743,68 @@ export class PlayerCharacter {
         0.83,
       ),
     );
-    const hoodieHem = new THREE.Mesh(hemGeo, this.defaultRibMat);
+    const hoodieHem = new THREE.Mesh(hemGeo, this.plainRibMat);
     hoodieHem.position.y = 0.004;
     hoodieHem.castShadow = true;
     spine.add(hoodieHem);
-    this.hoodieRibMeshes.push(hoodieHem);
+    this.hoodieWaistbandMeshes.push(hoodieHem);
 
     // Contoured Kangaroo front pocket
     const pocketGeo = regGeo(
       buildSculptedLathe(
         [
-          [0.132, -0.068],
-          [0.142, -0.03],
-          [0.132, 0.025],
+          [0.136, -0.068],
+          [0.146, -0.03],
+          [0.134, 0.025],
           [0.106, 0.068],
           [0.082, 0.074],
         ],
         20,
-        1.02,
-        0.34,
+        1.06,
+        0.32,
         0.002,
         23,
       ),
     );
     const pocketMesh = new THREE.Mesh(pocketGeo, this.defaultHoodieMat);
-    pocketMesh.position.set(0, 0.112, 0.116);
+    pocketMesh.position.set(0, 0.112, 0.118);
     pocketMesh.castShadow = true;
     pocketMesh.receiveShadow = true;
     spine.add(pocketMesh);
     this.hoodieClothMeshes.push(pocketMesh);
 
-    // Ornate brocade piping along kangaroo pocket openings & lower back panel
+    // Ornate brocade piping along kangaroo pocket openings & contoured lower back panel
     for (const sx of [-1, 1]) {
       const pocketTrimCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sx * 0.088, 0.172, 0.141),
-        new THREE.Vector3(sx * 0.122, 0.122, 0.143),
-        new THREE.Vector3(sx * 0.136, 0.064, 0.138),
+        new THREE.Vector3(sx * 0.09, 0.172, 0.142),
+        new THREE.Vector3(sx * 0.125, 0.122, 0.145),
+        new THREE.Vector3(sx * 0.14, 0.064, 0.139),
       ]);
       const pocketTrim = new THREE.Mesh(
-        regGeo(new THREE.TubeGeometry(pocketTrimCurve, 10, 0.0075, 8, false)),
+        regGeo(new THREE.TubeGeometry(pocketTrimCurve, 10, 0.0082, 8, false)),
         this.rawTrimMat,
       );
-      pocketTrim.scale.set(1, 1, 0.65);
+      pocketTrim.scale.set(1, 1, 0.62);
       spine.add(pocketTrim);
       this.rawSignatureExtras.push(pocketTrim);
     }
 
+    const lowerBackPts: Array<[number, number]> = [
+      [0.172, 0.044],
+      [0.179, 0.076],
+      [0.181, 0.116],
+      [0.178, 0.15],
+    ];
     const lowerBackBrocadeGeo = regGeo(
-      new THREE.CylinderGeometry(0.186, 0.176, 0.11, 18, 1, true, Math.PI * 0.68, Math.PI * 0.64),
+      new THREE.LatheGeometry(
+        lowerBackPts.map(([r, y]) => new THREE.Vector2(r, y)),
+        20,
+        Math.PI * 0.56,
+        Math.PI * 0.88,
+      ),
     );
-    lowerBackBrocadeGeo.scale(1.14, 1, 0.85);
+    lowerBackBrocadeGeo.scale(1.15, 1, 0.855);
     const lowerBackBrocade = new THREE.Mesh(lowerBackBrocadeGeo, this.rawPanelMat);
-    lowerBackBrocade.position.set(0, 0.095, -0.004);
     spine.add(lowerBackBrocade);
     this.rawSignatureExtras.push(lowerBackBrocade);
 
@@ -700,22 +871,33 @@ export class PlayerCharacter {
     chest.add(hoodieCollar);
     this.hoodieClothMeshes.push(hoodieCollar);
 
-    // Subtle left-chest "RAW" graphic print + upper back ornate brocade yoke
+    // Subtle left-chest "RAW" graphic print + contoured upper-back ornate brocade yoke
     const chestEmblem = new THREE.Mesh(
-      regGeo(new THREE.PlaneGeometry(0.088, 0.044)),
+      regGeo(new THREE.PlaneGeometry(0.096, 0.048)),
       chestEmblemMat,
     );
-    chestEmblem.position.set(0.084, 0.184, 0.163);
-    chestEmblem.rotation.set(-0.08, 0.24, -0.02);
+    chestEmblem.position.set(0.088, 0.176, 0.165);
+    chestEmblem.rotation.set(-0.08, 0.25, -0.02);
     chest.add(chestEmblem);
     this.rawSignatureExtras.push(chestEmblem);
 
+    const upperBackPts: Array<[number, number]> = [
+      [0.194, 0.11],
+      [0.205, 0.165],
+      [0.212, 0.225],
+      [0.196, 0.275],
+      [0.144, 0.302],
+    ];
     const upperBackBrocadeGeo = regGeo(
-      new THREE.CylinderGeometry(0.194, 0.206, 0.17, 20, 1, true, Math.PI * 0.64, Math.PI * 0.72),
+      new THREE.LatheGeometry(
+        upperBackPts.map(([r, y]) => new THREE.Vector2(r, y)),
+        22,
+        Math.PI * 0.56,
+        Math.PI * 0.88,
+      ),
     );
-    upperBackBrocadeGeo.scale(1.22, 1, 0.84);
+    upperBackBrocadeGeo.scale(1.225, 1, 0.845);
     const upperBackBrocade = new THREE.Mesh(upperBackBrocadeGeo, this.rawPanelMat);
-    upperBackBrocade.position.set(0, 0.185, -0.005);
     chest.add(upperBackBrocade);
     this.rawSignatureExtras.push(upperBackBrocade);
 
@@ -731,7 +913,6 @@ export class PlayerCharacter {
         regGeo(new THREE.TubeGeometry(cordCurve, 12, 0.004, 8, false)),
         cordMat,
       );
-      cordMesh.castShadow = true;
       chest.add(cordMesh);
       this.drawstringMeshes.push(cordMesh);
 
@@ -775,40 +956,29 @@ export class PlayerCharacter {
     packHull.receiveShadow = true;
     backpackGroup.add(packHull);
 
-    // Signature curved rear RAW + paisley brocade backplate
-    const rawBackplateGeo = regGeo(new THREE.PlaneGeometry(0.24, 0.34, 6, 6));
+    // Signature curved rear RAW + paisley brocade backplate (full unobstructed rear face)
+    const rawBackplateGeo = regGeo(new THREE.PlaneGeometry(0.26, 0.37, 8, 8));
     {
       const pos = rawBackplateGeo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         const px = pos.getX(i);
         const py = pos.getY(i);
-        const curveZ = -Math.cos((px / 0.12) * 0.9) * 0.016 - Math.cos((py / 0.17) * 0.8) * 0.01;
+        const curveZ = Math.cos((px / 0.13) * 0.92) * 0.022 + Math.cos((py / 0.185) * 0.85) * 0.016;
         pos.setZ(i, curveZ);
       }
       rawBackplateGeo.computeVertexNormals();
     }
     const rawBackplate = new THREE.Mesh(rawBackplateGeo, backpackBackPanelMat);
-    rawBackplate.position.set(0, 0.012, -0.095);
+    rawBackplate.position.set(0, 0.015, -0.092);
     rawBackplate.rotation.y = Math.PI;
-    rawBackplate.castShadow = true;
     backpackGroup.add(rawBackplate);
 
-    // Outer rear utility pocket with smooth contoured flap
-    const rearPouchGeo = regGeo(new THREE.CapsuleGeometry(0.062, 0.055, 8, 16));
-    rearPouchGeo.scale(1.4, 0.86, 0.44);
+    // Subtle contoured bottom base bumper of backpack (kept behind backplate so bottom paisley crest stays visible)
+    const rearPouchGeo = regGeo(new THREE.CapsuleGeometry(0.056, 0.048, 8, 16));
+    rearPouchGeo.scale(1.38, 0.72, 0.34);
     const rearPouch = new THREE.Mesh(rearPouchGeo, backpackPocketMat);
-    rearPouch.position.set(0, -0.125, -0.082);
-    rearPouch.castShadow = true;
+    rearPouch.position.set(0, -0.155, -0.068);
     backpackGroup.add(rearPouch);
-
-    const rearFlapGeo = regGeo(new THREE.CapsuleGeometry(0.024, 0.14, 6, 12));
-    rearFlapGeo.rotateZ(Math.PI / 2);
-    rearFlapGeo.scale(1.0, 0.72, 1.2);
-    const rearFlap = new THREE.Mesh(rearFlapGeo, backpackBodyMat);
-    rearFlap.position.set(0, -0.072, -0.088);
-    rearFlap.rotation.x = 0.22;
-    rearFlap.castShadow = true;
-    backpackGroup.add(rearFlap);
 
     // Side utility pouches on backpack
     const sidePouchGeo = regGeo(new THREE.CapsuleGeometry(0.036, 0.1, 8, 14));
@@ -817,7 +987,6 @@ export class PlayerCharacter {
       const sp = new THREE.Mesh(sidePouchGeo, backpackPocketMat);
       sp.position.set(sx * 0.15, -0.065, -0.012);
       sp.rotation.z = sx * 0.08;
-      sp.castShadow = true;
       backpackGroup.add(sp);
     }
 
@@ -841,7 +1010,6 @@ export class PlayerCharacter {
       const strapTube = new THREE.TubeGeometry(strapCurve, 18, 0.019, 8, false);
       strapTube.scale(1.24, 1, 0.45);
       const strapMesh = new THREE.Mesh(regGeo(strapTube), strapMat);
-      strapMesh.castShadow = true;
       chest.add(strapMesh);
     }
 
@@ -853,7 +1021,6 @@ export class PlayerCharacter {
     sternumStrap.rotation.z = Math.PI / 2;
     sternumStrap.scale.set(1, 1, 0.55);
     sternumStrap.position.set(0, 0.232, 0.155);
-    sternumStrap.castShadow = true;
     chest.add(sternumStrap);
 
     const sternumBuckle = new THREE.Mesh(
@@ -1123,11 +1290,11 @@ export class PlayerCharacter {
       ),
     );
     const neckMesh = new THREE.Mesh(neckGeo, maskMat);
-    neckMesh.castShadow = true;
     neck.add(neckMesh);
 
     const head = new THREE.Group();
     head.position.set(0, 0.098, 0.01);
+    head.scale.set(1, 0.93, 1);
     neck.add(head);
 
     // Anatomically sculpted human cranium + upper cheekbones (textured warm skin)
@@ -1291,16 +1458,16 @@ export class PlayerCharacter {
     head.add(hoodPeak);
     this.hoodieClothMeshes.push(hoodPeak);
 
-    // Smooth draped front hood rim with ornate silver-grey brocade border
-    const hoodRimGeo = regGeo(new THREE.TorusGeometry(0.114, 0.023, 12, 26, Math.PI * 1.4));
-    hoodRimGeo.rotateZ(-Math.PI * 0.2);
-    hoodRimGeo.scale(0.9, 1.18, 1.0);
+    // Smooth draped front hood rim with ornate silver-grey brocade border (flattened band profile)
+    const hoodRimGeo = regGeo(new THREE.TorusGeometry(0.114, 0.021, 12, 32, Math.PI * 1.44));
+    hoodRimGeo.rotateZ(-Math.PI * 0.22);
+    hoodRimGeo.scale(0.92, 1.18, 0.62);
     const hoodRim = new THREE.Mesh(hoodRimGeo, this.rawTrimMat);
-    hoodRim.position.set(0, 0.118, 0.072);
+    hoodRim.position.set(0, 0.118, 0.073);
     hoodRim.rotation.x = -0.22;
     hoodRim.castShadow = true;
     head.add(hoodRim);
-    this.hoodieClothMeshes.push(hoodRim);
+    this.hoodRimMesh = hoodRim;
 
     // Deep inner hood lining
     const hoodInnerGeo = regGeo(
@@ -1442,6 +1609,24 @@ export class PlayerCharacter {
       this.hoodieClothMeshes.push(sElbCap, sFore);
       this.hoodieRibMeshes.push(sCuff);
 
+      // Back-shoulder paisley brocade cap connecting upper back yoke to sleeve stripe (View 3)
+      const shoulderBrocadeGeo = regGeo(
+        new THREE.LatheGeometry(
+          [
+            new THREE.Vector2(0.074, -0.095),
+            new THREE.Vector2(0.078, -0.04),
+            new THREE.Vector2(0.075, 0.015),
+            new THREE.Vector2(0.056, 0.055),
+          ],
+          16,
+          side === 1 ? Math.PI * 0.45 : Math.PI * 0.95,
+          Math.PI * 0.6,
+        ),
+      );
+      const shoulderBrocade = new THREE.Mesh(shoulderBrocadeGeo, this.rawPanelMat);
+      shoulder.add(shoulderBrocade);
+      this.rawSignatureExtras.push(shoulderBrocade);
+
       // Ornate brocade outer sleeve stripe (matching the reference hoodie)
       const upperBrocadeCurve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(side * 0.066, -0.02, 0),
@@ -1449,10 +1634,10 @@ export class PlayerCharacter {
         new THREE.Vector3(side * 0.065, -0.255, 0),
       ]);
       const upperBrocadeStripe = new THREE.Mesh(
-        regGeo(new THREE.TubeGeometry(upperBrocadeCurve, 10, 0.011, 8, false)),
+        regGeo(new THREE.TubeGeometry(upperBrocadeCurve, 10, 0.0115, 8, false)),
         this.rawTrimMat,
       );
-      upperBrocadeStripe.scale.set(0.55, 1, 1.35);
+      upperBrocadeStripe.scale.set(0.55, 1, 1.38);
       shoulder.add(upperBrocadeStripe);
       this.rawSignatureExtras.push(upperBrocadeStripe);
 
@@ -1462,10 +1647,10 @@ export class PlayerCharacter {
         new THREE.Vector3(side * 0.052, -0.2, 0),
       ]);
       const foreBrocadeStripe = new THREE.Mesh(
-        regGeo(new THREE.TubeGeometry(foreBrocadeCurve, 10, 0.01, 8, false)),
+        regGeo(new THREE.TubeGeometry(foreBrocadeCurve, 10, 0.0105, 8, false)),
         this.rawTrimMat,
       );
-      foreBrocadeStripe.scale.set(0.55, 1, 1.35);
+      foreBrocadeStripe.scale.set(0.55, 1, 1.38);
       elbow.add(foreBrocadeStripe);
       this.rawSignatureExtras.push(foreBrocadeStripe);
 
@@ -1541,12 +1726,10 @@ export class PlayerCharacter {
         skinMat,
       );
       wristSkin.position.y = -0.244;
-      wristSkin.castShadow = true;
       elbow.add(wristSkin);
 
       const glovePalm = new THREE.Mesh(palmGloveGeo, gloveMat);
       glovePalm.position.set(0, -0.278, 0.004);
-      glovePalm.castShadow = true;
       elbow.add(glovePalm);
 
       const knucklePad = new THREE.Mesh(knucklePadGeo, knucklePadMat);
@@ -1561,7 +1744,6 @@ export class PlayerCharacter {
         finger.position.set(-side * 0.005, -0.312, fingerOffsetsZ[f]);
         finger.rotation.z = side * 0.24;
         finger.scale.setScalar(fingerScales[f]);
-        finger.castShadow = true;
         elbow.add(finger);
       }
 
@@ -1670,7 +1852,6 @@ export class PlayerCharacter {
       const cargoPocket = new THREE.Mesh(cargoPocketGeo, this.trouserMat);
       cargoPocket.position.set(side * 0.084, -0.21, -0.005);
       cargoPocket.rotation.z = side * 0.05;
-      cargoPocket.castShadow = true;
       hip.add(cargoPocket);
 
       const cargoFlapGeo = regGeo(new THREE.CapsuleGeometry(0.016, 0.08, 6, 10));
@@ -1681,44 +1862,62 @@ export class PlayerCharacter {
       cargoFlap.rotation.z = -side * 0.12;
       hip.add(cargoFlap);
 
-      const strapCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.092, -0.21, 0.015),
-        new THREE.Vector3(side * 0.1, -0.28, 0.012),
-        new THREE.Vector3(side * 0.108, -0.35, 0.008),
+      const strapCurveFront = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.092, -0.21, 0.026),
+        new THREE.Vector3(side * 0.102, -0.285, 0.022),
+        new THREE.Vector3(side * 0.11, -0.365, 0.016),
       ]);
-      const cargoStrap = new THREE.Mesh(
-        regGeo(new THREE.TubeGeometry(strapCurve, 8, 0.0055, 6, false)),
+      const cargoStrapFront = new THREE.Mesh(
+        regGeo(new THREE.TubeGeometry(strapCurveFront, 8, 0.0055, 6, false)),
         cordMat,
       );
-      cargoStrap.scale.set(0.6, 1, 1.3);
-      hip.add(cargoStrap);
-      this.cargoStrapMeshes.push({ mesh: cargoStrap, side });
+      cargoStrapFront.scale.set(0.6, 1, 1.35);
+      hip.add(cargoStrapFront);
+      this.cargoStrapMeshes.push({ mesh: cargoStrapFront, side, offset: 0 });
+
+      const strapCurveBack = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.091, -0.215, -0.028),
+        new THREE.Vector3(side * 0.099, -0.295, -0.026),
+        new THREE.Vector3(side * 0.106, -0.38, -0.022),
+      ]);
+      const cargoStrapBack = new THREE.Mesh(
+        regGeo(new THREE.TubeGeometry(strapCurveBack, 8, 0.0052, 6, false)),
+        cordMat,
+      );
+      cargoStrapBack.scale.set(0.6, 1, 1.35);
+      hip.add(cargoStrapBack);
+      this.cargoStrapMeshes.push({ mesh: cargoStrapBack, side, offset: 0.9 });
 
       const knee = new THREE.Group();
       knee.position.set(0, -0.43, 0);
       hip.add(knee);
 
       const kneeCap = makeSmoothJointSphere(0.073, 0.07, 0.075, this.trouserMat);
+      const kneeSeam = new THREE.Mesh(
+        regGeo(new THREE.CapsuleGeometry(0.004, 0.076, 4, 8)),
+        maskSeamMat,
+      );
+      kneeSeam.rotation.z = Math.PI / 2;
+      kneeSeam.position.set(0, 0.012, 0.071);
       const calfMesh = new THREE.Mesh(calfGeo, this.trouserMat);
       calfMesh.castShadow = true;
       calfMesh.receiveShadow = true;
       const pantCuff = new THREE.Mesh(pantCuffGeo, this.trouserMat);
       pantCuff.position.y = -0.375;
-      pantCuff.castShadow = true;
-      knee.add(kneeCap, calfMesh, pantCuff);
+      knee.add(kneeCap, kneeSeam, calfMesh, pantCuff);
 
       // Lower outer calf pocket + patterned brocade flap
       const calfPocketGeo = regGeo(new THREE.CapsuleGeometry(0.025, 0.056, 6, 12));
       calfPocketGeo.scale(0.6, 1.0, 1.32);
       const calfPocket = new THREE.Mesh(calfPocketGeo, this.trouserMat);
       calfPocket.position.set(side * 0.066, -0.18, 0.005);
-      calfPocket.castShadow = true;
+      knee.add(calfPocket);
       const calfFlapGeo = regGeo(new THREE.CapsuleGeometry(0.012, 0.056, 5, 8));
       calfFlapGeo.rotateX(Math.PI / 2);
       const calfFlap = new THREE.Mesh(calfFlapGeo, this.rawPanelMat);
       calfFlap.position.set(side * 0.069, -0.145, 0.005);
       calfFlap.rotation.z = -side * 0.1;
-      knee.add(calfPocket, calfFlap);
+      knee.add(calfFlap);
 
       const ankle = new THREE.Group();
       ankle.position.set(0, -0.41, 0);
@@ -1773,7 +1972,6 @@ export class PlayerCharacter {
       toeWrapGeo.scale(1.0, 0.56, 1.05);
       const toeWrap = new THREE.Mesh(toeWrapGeo, this.sneakerOverlayMat);
       toeWrap.position.set(0, -0.034, 0.108);
-      toeWrap.castShadow = true;
       ankle.add(toeWrap);
 
       const heelWrapGeo = regGeo(
@@ -1801,15 +1999,16 @@ export class PlayerCharacter {
         ankle.add(lace);
       }
 
-      // Curved side motif stripe on both sides of each sneaker
+      // Curved Nike-style high-top side swoosh stripe on both sides of each sneaker
       for (const sx of [-1, 1]) {
         const stripeCurve = new THREE.CatmullRomCurve3([
-          new THREE.Vector3(sx * 0.046, -0.014, -0.01),
-          new THREE.Vector3(sx * 0.048, -0.028, 0.032),
-          new THREE.Vector3(sx * 0.047, -0.026, 0.072),
+          new THREE.Vector3(sx * 0.047, -0.004, -0.012),
+          new THREE.Vector3(sx * 0.049, -0.029, 0.02),
+          new THREE.Vector3(sx * 0.049, -0.025, 0.056),
+          new THREE.Vector3(sx * 0.047, -0.015, 0.086),
         ]);
         const stripe = new THREE.Mesh(
-          regGeo(new THREE.TubeGeometry(stripeCurve, 8, 0.005, 6, false)),
+          regGeo(new THREE.TubeGeometry(stripeCurve, 10, 0.0055, 6, false)),
           this.sneakerOverlayMat,
         );
         ankle.add(stripe);
@@ -1821,7 +2020,6 @@ export class PlayerCharacter {
       midsoleGeo.scale(1.04, 0.28, 1.0);
       const midsole = new THREE.Mesh(midsoleGeo, this.sneakerMidsoleMat);
       midsole.position.set(0, -0.046, 0.048);
-      midsole.castShadow = true;
       ankle.add(midsole);
 
       const outsoleGeo = regGeo(new THREE.CapsuleGeometry(0.05, 0.138, 8, 18));
@@ -1908,8 +2106,9 @@ export class PlayerCharacter {
       this.defaultHoodieMat.color.setHex(0x3a3731);
       this.defaultRibMat.color.setHex(0x262420);
     } else {
-      this.defaultHoodieMat.color.setHex(0x262825);
-      this.defaultRibMat.color.setHex(0x1e201d);
+      this.defaultHoodieMat.color.setHex(0x282a27);
+      this.defaultRibMat.color.setHex(0xffffff);
+      this.plainRibMat.color.setHex(0x20221f);
     }
 
     for (const m of this.hoodieClothMeshes) {
@@ -1920,6 +2119,10 @@ export class PlayerCharacter {
     }
 
     const showRawSignature = !isGuardianHoodie && !isGuardianHunterHoodie && !isProHoodie;
+    this.hoodRimMesh.material = showRawSignature ? this.rawTrimMat : fabricMat;
+    for (const m of this.hoodieWaistbandMeshes) {
+      m.material = showRawSignature ? this.plainRibMat : ribMat;
+    }
     for (const ex of this.rawSignatureExtras) {
       ex.visible = showRawSignature;
     }
@@ -1934,15 +2137,32 @@ export class PlayerCharacter {
     }
     if (isProHoodie) {
       this.guardianAuraLight.color.setHex(0xff5a18);
-      this.guardianAuraLight.intensity = 0.48;
+      this.guardianAuraLight.intensity = 0.56;
+      this.auraShaderMat.uniforms.uCoreColor.value.setHex(0xff4c12);
+      this.auraShaderMat.uniforms.uEdgeColor.value.setHex(0xffce6b);
+      this.auraGroundMat.color.setHex(0xff6b24);
+      this.auraParticleMat.color.setHex(0xffbe5c);
     } else if (isGuardianHoodie) {
       this.guardianAuraLight.color.setHex(0x28dcff);
-      this.guardianAuraLight.intensity = 0.45;
+      this.guardianAuraLight.intensity = 0.52;
+      this.auraShaderMat.uniforms.uCoreColor.value.setHex(0x1bdcff);
+      this.auraShaderMat.uniforms.uEdgeColor.value.setHex(0xb8f8ff);
+      this.auraGroundMat.color.setHex(0x3be4ff);
+      this.auraParticleMat.color.setHex(0x9cf3ff);
     } else if (isGuardianHunterHoodie) {
       this.guardianAuraLight.color.setHex(0x2699ff);
-      this.guardianAuraLight.intensity = 0.36;
+      this.guardianAuraLight.intensity = 0.44;
+      this.auraShaderMat.uniforms.uCoreColor.value.setHex(0x1f88ff);
+      this.auraShaderMat.uniforms.uEdgeColor.value.setHex(0xa8d9ff);
+      this.auraGroundMat.color.setHex(0x389bff);
+      this.auraParticleMat.color.setHex(0x94cdff);
     } else {
-      this.guardianAuraLight.intensity = 0;
+      this.guardianAuraLight.color.setHex(0x7c92ff);
+      this.guardianAuraLight.intensity = 0.34;
+      this.auraShaderMat.uniforms.uCoreColor.value.setHex(0x6d84ff);
+      this.auraShaderMat.uniforms.uEdgeColor.value.setHex(0xd0e2ff);
+      this.auraGroundMat.color.setHex(0x8fa6ff);
+      this.auraParticleMat.color.setHex(0xc4d8ff);
     }
     this.crownGroup.visible = crownId === GUARDIAN_CROWN_ID;
 
@@ -1954,7 +2174,7 @@ export class PlayerCharacter {
     } else if (pantsId === OBSIDIAN_PANTS_ID) {
       this.trouserMat.color.setHex(0x181a1f);
     } else {
-      this.trouserMat.color.setHex(0x222421);
+      this.trouserMat.color.setHex(0x232522);
     }
 
     // Footwear appearance (default: grey & black high-top sneakers)
@@ -1974,15 +2194,19 @@ export class PlayerCharacter {
       this.sneakerMidsoleMat.color.setHex(0xb89247);
       this.sneakerUpperMat.metalness = 0.45;
     } else {
-      this.sneakerUpperMat.color.setHex(0x6f726f);
-      this.sneakerOverlayMat.color.setHex(0x1d1f1d);
-      this.sneakerMidsoleMat.color.setHex(0x868986);
+      this.sneakerUpperMat.color.setHex(0x7d817d);
+      this.sneakerOverlayMat.color.setHex(0x181a18);
+      this.sneakerMidsoleMat.color.setHex(0xa4a8a4);
       this.sneakerUpperMat.metalness = 0.04;
     }
 
     for (const [id, model] of Object.entries(this.swordModels)) {
       model.visible = id === swordId;
     }
+  }
+
+  public setLowPowerLights(disablePointLight: boolean): void {
+    this.guardianAuraLight.visible = !disablePointLight;
   }
 
   public triggerAttack(): { started: boolean; comboStep: number } {
@@ -1996,7 +2220,7 @@ export class PlayerCharacter {
     }
 
     if (this.isAttacking) {
-      if (!this.activeSpecial && this.attackTimer > this.attackDuration * 0.38) {
+      if (!this.activeSpecial && this.attackTimer > this.attackDuration * 0.24) {
         this.bufferedAttack = true;
       }
       return { started: false, comboStep: this.comboStep };
@@ -2362,10 +2586,60 @@ export class PlayerCharacter {
       );
       strap.mesh.rotation.z = THREE.MathUtils.damp(
         strap.mesh.rotation.z,
-        strap.side * Math.min(0.03, horizontalSpeed * 0.0035) - this.turnBank * 0.09,
+        strap.side * Math.min(0.032, horizontalSpeed * 0.0038 + strap.offset * 0.004) - this.turnBank * 0.09,
         14,
         dt,
       );
+    }
+
+    // Animate Ethereal Character Aura (shader wisps, ground halo ring & rising energy particles)
+    {
+      const targetAuraBoost =
+        this.isAttacking || this.isGuardianComboActive || this.isGuardianThunderActive
+          ? 1.55
+          : state === 'run' || this.isDodging
+            ? 1.32
+            : state === 'walk' || state === 'jump'
+              ? 1.15
+              : 1.0;
+      this.auraActivityBoost = THREE.MathUtils.damp(this.auraActivityBoost, targetAuraBoost, 8, dt);
+      const pulse = 0.92 + Math.sin(this.idleTime * 2.5) * 0.08;
+      this.auraShaderMat.uniforms.uTime.value = this.idleTime;
+      this.auraShaderMat.uniforms.uIntensity.value = this.auraActivityBoost * pulse;
+
+      const airFade = THREE.MathUtils.clamp(1 - Math.max(0, heightAboveGround) * 0.28, 0.15, 1.0);
+      this.auraGroundMesh.rotation.y = this.idleTime * 0.36;
+      const ringScale = (1.0 + Math.sin(this.idleTime * 2.2) * 0.04) * (0.94 + 0.08 * this.auraActivityBoost);
+      this.auraGroundMesh.scale.setScalar(ringScale);
+      this.auraGroundMat.opacity = (0.36 + 0.12 * this.auraActivityBoost) * pulse * airFade;
+
+      if (
+        this.hoodieEquippedId !== GUARDIAN_HOODIE_ID &&
+        this.hoodieEquippedId !== GUARDIAN_HUNTER_HOODIE_ID &&
+        this.hoodieEquippedId !== PRO_HOODIE_ID
+      ) {
+        this.guardianAuraLight.intensity = THREE.MathUtils.damp(
+          this.guardianAuraLight.intensity,
+          (0.32 + Math.sin(this.idleTime * 2.5) * 0.06) * this.auraActivityBoost,
+          10,
+          dt,
+        );
+      }
+
+      const pAttr = this.auraParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.auraParticleSeeds.length; i++) {
+        const s = this.auraParticleSeeds[i];
+        const cycle = (this.idleTime * s.speed * (0.85 + 0.25 * this.auraActivityBoost) + s.phase) % 1.9;
+        const tNorm = cycle / 1.9;
+        const a = s.angle + this.idleTime * 0.65 + tNorm * 1.4;
+        const r = s.radius * (0.85 + Math.sin(tNorm * Math.PI) * 0.32);
+        const y = 0.14 + tNorm * 1.92;
+        this.auraParticlePositions[i * 3] = Math.cos(a) * r;
+        this.auraParticlePositions[i * 3 + 1] = y;
+        this.auraParticlePositions[i * 3 + 2] = Math.sin(a) * r;
+      }
+      pAttr.needsUpdate = true;
+      this.auraParticleMat.opacity = (0.68 + 0.18 * this.auraActivityBoost) * pulse;
     }
 
     // Update Guardian Hoodie reactive lighting & orbiting blue energy motes
@@ -2585,7 +2859,7 @@ export class PlayerCharacter {
     // Ground-projected contact shadow
     const clampedAir = Math.max(0, heightAboveGround);
     const shadowScale = THREE.MathUtils.clamp(1 - clampedAir * 0.16, 0.44, 1.0);
-    this.contactShadow.scale.setScalar(shadowScale);
+    this.contactShadow.scale.setScalar(1.16 * shadowScale);
     this.contactShadow.position.y = -clampedAir + 0.025;
     (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
       0.5 * THREE.MathUtils.clamp(1 - clampedAir * 0.25, 0.12, 1.0);
@@ -3647,7 +3921,7 @@ export class PlayerCharacter {
         }
       }
 
-      if (t >= 1) {
+      if ((!this.activeSpecial && this.bufferedAttack && t >= 0.88) || t >= 1) {
         if (this.activeSpecial === 'whirlwind') {
           this.visualRoot.rotation.y = 0;
         }
