@@ -1,0 +1,9 @@
+{
+	"appId": "com.rawcity.game",
+	"appName": "RAW CITY",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": true,
+		"backgroundColor": "#0e0d0b"
+	}
+}

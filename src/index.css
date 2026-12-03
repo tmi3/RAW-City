@@ -1,0 +1,189 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "Cairo", system-ui, -apple-system, sans-serif;
+    background-color: #0e0d0b;
+    color: #f5f0e8;
+    touch-action: none;
+  }
+
+  .font-display {
+    font-family: "Cairo", "Outfit", system-ui, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: "IBM Plex Mono", "Cairo", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom thin range slider for settings */
+input[type="range"].raw-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(245, 240, 232, 0.16);
+  outline: none;
+}
+
+input[type="range"].raw-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d4a359;
+  cursor: pointer;
+  border: 2px solid #141210;
+}
+
+input[type="range"].raw-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d4a359;
+  cursor: pointer;
+  border: 2px solid #141210;
+}
+
+@keyframes floatDamageUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -48px) scale(0.95);
+  }
+}
+
+.animate-float-damage {
+  animation: floatDamageUp 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes collectPopIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-collect-in {
+  animation: collectPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes animeImpactFlash {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.96);
+  }
+  45% {
+    opacity: 0.85;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+
+.animate-anime-impact {
+  animation: animeImpactFlash 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shadowCutInReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0) scale(0.96);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-6px, 0, 0) scale(1.02);
+  }
+}
+
+.animate-shadow-cutin {
+  animation: shadowCutInReveal 1.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shadowFlameSurge {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translate3d(0, 8px, 0) scaleY(0.95);
+  }
+  50% {
+    opacity: 0.98;
+    transform: translate3d(0, -10px, 0) scaleY(1.07);
+  }
+}
+
+.animate-shadow-flame {
+  animation: shadowFlameSurge 0.7s ease-in-out infinite;
+}
+
+@keyframes shadowSystemWindowIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translate3d(0, 14px, 0);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.animate-shadow-window-in {
+  animation: shadowSystemWindowIn 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes shadowLetterboxTop {
+  0% {
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes shadowLetterboxBottom {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-letterbox-top {
+  animation: shadowLetterboxTop 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-letterbox-bottom {
+  animation: shadowLetterboxBottom 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
