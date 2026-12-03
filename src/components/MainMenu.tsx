@@ -1,5 +1,5 @@
 import React from 'react';
-import { Code2, Compass, KeyRound, MapPin, Play, RotateCcw, Settings } from 'lucide-react';
+import { Code2, Compass, MapPin, Play, RotateCcw, Settings } from 'lucide-react';
 import type { CollabSessionInfo } from '../types/collab';
 import { SaveData } from '../types/game';
 import { LANDMARKS } from '../world/cityData';
@@ -106,13 +106,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </button>
           )}
 
-          <button
-            onClick={onOpenPrivateMap}
-            className="flex items-center justify-between px-5 py-3 bg-[#142029]/95 hover:bg-[#1a2b37] text-[#e6f6ff] border border-[#38bdf8]/35 text-sm font-semibold rounded-lg transition-colors cursor-pointer"
-          >
-            <span>دخول خريطة خاصة بكود</span>
-            <KeyRound className="w-4 h-4 text-[#38bdf8]" />
-          </button>
 
           <button
             onClick={onOpenDeveloperStudio}
