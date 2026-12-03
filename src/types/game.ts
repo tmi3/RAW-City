@@ -101,6 +101,7 @@ export interface GameSettings {
   ambientVolume: number;
   timeOfDay: TimeOfDay;
   showControlHints: boolean;
+  showFps: boolean;
   controlMode: ControlMode;
 }
 
@@ -555,6 +556,7 @@ export interface HudSnapshot {
   playerZ: number;
   headingDeg: number;
   fps: number;
+  frameTimeMs: number;
   isPointerLocked: boolean;
   nearStarterChest: boolean;
   starterChestOpened: boolean;

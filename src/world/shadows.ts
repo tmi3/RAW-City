@@ -432,7 +432,11 @@ export interface ShadowCombatHooks {
   onFoundingExtractionImpact?: () => void;
   onFoundingExtractionSuccessSfx?: () => void;
   onFoundingExtractionComplete?: () => void;
-  findWarTarget?: (origin: THREE.Vector3, maxRange: number) => THREE.Vector3 | null;
+  findWarTarget?: (
+    origin: THREE.Vector3,
+    maxRange: number,
+    playerPos?: THREE.Vector3,
+  ) => THREE.Vector3 | null;
   onHitWarTarget?: (
     origin: THREE.Vector3,
     range: number,
@@ -440,6 +444,7 @@ export interface ShadowCombatHooks {
     attackerPos: THREE.Vector3,
     labelAr: string,
   ) => boolean;
+  onShadowProtectHeal?: (healedAmount: number) => void;
 }
 
 export interface ShadowToggleOutcome {
@@ -556,6 +561,7 @@ export class ShadowSystem {
   private extractFiredScream = false;
   private extractFiredNotify = false;
   private extractVortexPulseTimer = 0;
+  private protectWardTimer = 0;
 
   private readonly summonSealGroup: THREE.Group;
   private readonly summonSealOuterRing: THREE.Mesh;
@@ -3074,6 +3080,20 @@ export class ShadowSystem {
     }
   }
 
+  public hasActiveGuardianNearPlayer(playerPos: THREE.Vector3, maxDist = 11): boolean {
+    const maxSq = maxDist * maxDist;
+    for (let i = 0; i < this.summonedRigs.length; i++) {
+      const rig = this.summonedRigs[i];
+      if (!rig.root.visible) continue;
+      const dx = rig.position.x - playerPos.x;
+      const dz = rig.position.z - playerPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public update(delta: number, elapsed: number, hooks: ShadowCombatHooks): void {
     const dt = Math.min(delta, 0.05);
 
@@ -3373,6 +3393,7 @@ export class ShadowSystem {
           let supportEnemy: EnemyActor | null = null;
           let supportBoss = false;
           let supportGiant: GiantUnit | null = null;
+          let supportWarTarget = false;
 
           if (hooks.inBossArena) {
             if (hooks.firstGuardian.status === 'fighting') {
@@ -3383,7 +3404,7 @@ export class ShadowSystem {
               for (let gIdx = 0; gIdx < hooks.giantInvasion.allGiants.length; gIdx++) {
                 const g = hooks.giantInvasion.allGiants[gIdx];
                 if (g.status === 'defeated' || g.status === 'hidden' || g.status === 'emerging') continue;
-                const dG = Math.hypot(g.position.x - rig.position.x, g.position.z - rig.position.z);
+                const dG = Math.hypot(g.position.x - hooks.playerPos.x, g.position.z - hooks.playerPos.z);
                 if (dG < bestDist) {
                   bestDist = dG;
                   supportGiant = g;
@@ -3392,28 +3413,40 @@ export class ShadowSystem {
               if (supportGiant) _targetTmp.copy(supportGiant.position);
             }
           } else {
-            let bestDist = 15.5;
-            for (let eIdx = 0; eIdx < hooks.npcs.enemies.length; eIdx++) {
-              const enemy = hooks.npcs.enemies[eIdx];
-              if (enemy.state === 'defeated') continue;
-              const distFromPlayer = Math.hypot(
-                enemy.position.x - hooks.playerPos.x,
-                enemy.position.z - hooks.playerPos.z,
-              );
-              if (distFromPlayer > 17.5 || Math.abs(enemy.position.y - hooks.playerPos.y) > 4.0) continue;
-              const distFromRig = Math.hypot(
-                enemy.position.x - rig.position.x,
-                enemy.position.z - rig.position.z,
-              );
-              if (distFromRig < bestDist) {
-                bestDist = distFromRig;
-                supportEnemy = enemy;
+            const warTarget = hooks.findWarTarget?.(rig.position, 24, hooks.playerPos);
+            if (warTarget) {
+              supportWarTarget = true;
+              _targetTmp.copy(warTarget);
+            } else {
+              // Prioritize city enemies closest to the player so the support shadow protects the character
+              let bestPlayerDist = 17.5;
+              for (let eIdx = 0; eIdx < hooks.npcs.enemies.length; eIdx++) {
+                const enemy = hooks.npcs.enemies[eIdx];
+                if (enemy.state === 'defeated') continue;
+                if (Math.abs(enemy.position.y - hooks.playerPos.y) > 4.0) continue;
+                const distFromPlayer = Math.hypot(
+                  enemy.position.x - hooks.playerPos.x,
+                  enemy.position.z - hooks.playerPos.z,
+                );
+                if (distFromPlayer < bestPlayerDist) {
+                  bestPlayerDist = distFromPlayer;
+                  supportEnemy = enemy;
+                }
               }
+              if (supportEnemy) _targetTmp.copy(supportEnemy.position);
             }
-            if (supportEnemy) _targetTmp.copy(supportEnemy.position);
           }
 
-          if (supportBoss || supportGiant || supportEnemy) {
+          if (this.protectWardTimer > 0) {
+            this.protectWardTimer = Math.max(0, this.protectWardTimer - dt);
+          }
+
+          if (supportBoss || supportGiant || supportEnemy || supportWarTarget) {
+            if (this.protectWardTimer <= 0 && !hooks.rescueActive) {
+              this.protectWardTimer = 4.2;
+              hooks.onShadowProtectHeal?.(8);
+            }
+
             const dx = _targetTmp.x - rig.position.x;
             const dz = _targetTmp.z - rig.position.z;
             const distT = Math.hypot(dx, dz);
@@ -3421,7 +3454,9 @@ export class ShadowSystem {
               ? hooks.firstGuardian.getCombatRadius() + 2.35
               : supportGiant
                 ? supportGiant.radius + 1.85
-                : 2.35;
+                : supportWarTarget
+                  ? 2.8
+                  : 2.35;
 
             const desiredYaw = Math.atan2(dx, dz);
             let yDiff = desiredYaw - rig.yaw;
@@ -3429,9 +3464,9 @@ export class ShadowSystem {
             while (yDiff < -Math.PI) yDiff += Math.PI * 2;
             rig.yaw += yDiff * (1 - Math.exp(-13 * dt));
 
-            // Dart in to skirmish, flank orthogonally between cooldowns so Support Shadow stays mobile
+            // Dart in to intercept threats closing in on the player
             if (distT > combatReach + 0.3) {
-              const approachSpd = Math.min(9.8, 6.2 + distT * 0.25);
+              const approachSpd = Math.min(10.8, 6.8 + distT * 0.25);
               const nx = rig.position.x + Math.sin(rig.yaw) * approachSpd * dt;
               const nz = rig.position.z + Math.cos(rig.yaw) * approachSpd * dt;
               if (
@@ -3451,10 +3486,10 @@ export class ShadowSystem {
             }
 
             if (distT <= combatReach + 1.1 && rig.attackCooldown <= 0) {
-              rig.attackCooldown = 1.38;
+              rig.attackCooldown = 1.2;
               rig.swingTimer = 0.34;
               hooks.onShadowAttackSound();
-              const hitDmg = Math.max(10, rig.data.attackPower);
+              const hitDmg = Math.max(12, rig.data.attackPower);
 
               if (supportBoss && hooks.firstGuardian.status === 'fighting') {
                 hooks.combatVfx.spawnShadowSlash(hooks.firstGuardian.position, rig.yaw, false);
@@ -3493,6 +3528,15 @@ export class ShadowSystem {
                     'combo',
                   );
                 }
+              } else if (supportWarTarget && hooks.onHitWarTarget) {
+                hooks.combatVfx.spawnShadowSlash(_targetTmp, rig.yaw, false);
+                hooks.onHitWarTarget(
+                  _targetTmp,
+                  3.2,
+                  hitDmg,
+                  rig.position,
+                  rig.data.nameAr,
+                );
               } else if (supportEnemy && supportEnemy.state !== 'defeated') {
                 hooks.combatVfx.spawnShadowSlash(supportEnemy.position, rig.yaw, false);
                 const res = hooks.npcs.applyEnemyHit(
@@ -3747,26 +3791,23 @@ export class ShadowSystem {
           }
         }
       } else {
-        const warTarget = hooks.findWarTarget?.(rig.position, 26);
+        // Bodyguard targeting: prioritize Kingdom War invaders & city enemies closest to the player
+        const warTarget = hooks.findWarTarget?.(rig.position, 28, hooks.playerPos);
         if (warTarget) {
           combatWarTarget = true;
           _targetTmp.copy(warTarget);
         } else {
-          let bestDist = 15.0;
+          let bestPlayerDist = 18.5;
           for (let eIdx = 0; eIdx < hooks.npcs.enemies.length; eIdx++) {
             const enemy = hooks.npcs.enemies[eIdx];
             if (enemy.state === 'defeated') continue;
+            if (Math.abs(enemy.position.y - hooks.playerPos.y) > 4.0) continue;
             const distFromPlayer = Math.hypot(
               enemy.position.x - hooks.playerPos.x,
               enemy.position.z - hooks.playerPos.z,
             );
-            if (distFromPlayer > 17.5 || Math.abs(enemy.position.y - hooks.playerPos.y) > 4.0) continue;
-            const distFromRig = Math.hypot(
-              enemy.position.x - rig.position.x,
-              enemy.position.z - rig.position.z,
-            );
-            if (distFromRig < bestDist) {
-              bestDist = distFromRig;
+            if (distFromPlayer < bestPlayerDist) {
+              bestPlayerDist = distFromPlayer;
               combatEnemy = enemy;
             }
           }
@@ -3783,7 +3824,7 @@ export class ShadowSystem {
       );
 
       // Leash teleport if player teleported or moved very far away (NEVER teleport S-rank away during rescue!)
-      if (!sRankLockedInBossArena && !hooks.rescueActive && (distPlayer > 24 || Math.abs(hooks.playerPos.y - rig.position.y) > 7.5)) {
+      if (!sRankLockedInBossArena && !hooks.rescueActive && (distPlayer > 30 || Math.abs(hooks.playerPos.y - rig.position.y) > 7.5)) {
         const ang = hooks.playerRotY + Math.PI + (i - 1) * 0.9;
         rig.position.set(
           hooks.playerPos.x + Math.sin(ang) * 2.4,
@@ -3837,7 +3878,10 @@ export class ShadowSystem {
         }
 
         if ((!rig.sCombatExtra || rig.sCombatExtra.dodgeTimer <= 0) && distT > reach) {
-          const stepSpd = rig.sCombatExtra ? 8.2 : rig.data.isBossShadow ? 7.0 : 5.9;
+          const targetNearPlayer =
+            Math.hypot(_targetTmp.x - hooks.playerPos.x, _targetTmp.z - hooks.playerPos.z) < 11.5;
+          const baseSpd = rig.sCombatExtra ? 8.4 : rig.data.isBossShadow ? 7.2 : 6.2;
+          const stepSpd = targetNearPlayer ? baseSpd + 1.8 : baseSpd;
           const nx = rig.position.x + Math.sin(rig.yaw) * stepSpd * dt;
           const nz = rig.position.z + Math.cos(rig.yaw) * stepSpd * dt;
           if (

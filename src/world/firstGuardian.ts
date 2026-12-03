@@ -1,9 +1,7 @@
 import * as THREE from 'three';
 import { BossHudSnapshot, BossPhase, BossStatus } from '../types/game';
 import {
-  ARENA_CENTER,
   ARENA_PILLARS,
-  ARENA_RADIUS,
   BOSS_SPAWN_POS,
   BossArenaSystem,
 } from './bossArena';
@@ -62,15 +60,6 @@ export interface BossUpdateCallbacks {
 export interface BossCombatUpdateOptions {
   sRankTarget?: { pos: THREE.Vector3; radius: number } | null;
   playerProtectedByRescue?: boolean;
-}
-
-interface SpineProjectile {
-  mesh: THREE.Mesh;
-  pos: THREE.Vector3;
-  vel: THREE.Vector3;
-  life: number;
-  maxLife: number;
-  hitPlayer: boolean;
 }
 
 // Strict non-stacking boss scaling constants (applied once via pure arithmetic)
@@ -161,11 +150,6 @@ export class FirstGuardianBoss {
   private readonly fndDodgeDir = new THREE.Vector3(1, 0, 0);
   private fndDodgeSide: 1 | -1 = 1;
 
-  // Phase 2 Founding Titan spine-barrage projectiles
-  private readonly projectiles: SpineProjectile[] = [];
-  private readonly projGeo: THREE.OctahedronGeometry;
-  private readonly projMat: THREE.MeshStandardMaterial;
-
   constructor() {
     this.models = buildTitanModels();
     this.root.position.copy(this.position);
@@ -189,18 +173,6 @@ export class FirstGuardianBoss {
 
     this.models.attacking.root.visible = true;
     this.models.founding.root.visible = false;
-
-    // Skeletal bone-ember shard projectiles for Founding Titan
-    this.projGeo = new THREE.OctahedronGeometry(0.55, 0);
-    this.geometries.push(this.projGeo);
-    this.projMat = new THREE.MeshStandardMaterial({
-      color: 0xe6d8be,
-      emissive: 0xff6a32,
-      emissiveIntensity: 1.5,
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    this.materials.push(this.projMat);
 
     this.applyDormantPose(0);
   }
@@ -281,7 +253,6 @@ export class FirstGuardianBoss {
     this.fndDodgeDir.set(1, 0, 0);
     this.fndDodgeSide = 1;
     this.velocity.set(0, 0, 0);
-    this.clearProjectiles();
     this.models.founding.hips.rotation.set(0, 0, 0);
     this.models.founding.hips.position.set(0, 3.55, 0);
     this.models.founding.ribCage.rotation.set(0, 0, 0);
@@ -305,13 +276,6 @@ export class FirstGuardianBoss {
 
   private getFoundingScaledDamage(baseDamage: number): number {
     return Math.max(1, Math.round(baseDamage * FOUNDING_DAMAGE_MULTIPLIER));
-  }
-
-  private clearProjectiles(): void {
-    for (let i = 0; i < this.projectiles.length; i++) {
-      this.projectiles[i].mesh.parent?.remove(this.projectiles[i].mesh);
-    }
-    this.projectiles.length = 0;
   }
 
   public setPostDefeatSink(progress: number): void {
@@ -444,7 +408,6 @@ export class FirstGuardianBoss {
       this.isEnraged = false;
       this.defeatTimer = 0;
       this.defeatPulseFlags = [false, false, false];
-      this.clearProjectiles();
       arena.setEnragedAtmosphere(false);
       this.phaseBannerAr = 'سقوط العملاق المؤسس!';
       this.phaseBannerTimer = 4.0;
@@ -508,7 +471,6 @@ export class FirstGuardianBoss {
     this.warningAr = null;
     this.velocity.set(0, 0, 0);
     this.position.y = BOSS_SPAWN_POS.y;
-    this.clearProjectiles();
 
     this.phaseBannerAr = 'تحوّل أسطوري عند 50% صحة...';
     this.phaseBannerTimer = 1.4;
@@ -562,8 +524,6 @@ export class FirstGuardianBoss {
         this.transformRevealActive = false;
       }
     }
-
-    this.updateProjectiles(dt, playerPos, playerProtectedByRescue, callbacks);
 
     // Subtle emissive hit feedback (preserving enraged blue-white glow & adaptive shield flare)
     if (this.phase === 1) {
@@ -790,7 +750,6 @@ export class FirstGuardianBoss {
       this.updateActiveAttack(
         dt,
         atkSpeedMult,
-        elapsed,
         playerPos,
         distToPlayer,
         targetYaw,
@@ -1091,7 +1050,6 @@ export class FirstGuardianBoss {
   private updateActiveAttack(
     delta: number,
     atkSpeedMult: number,
-    elapsed: number,
     playerPos: THREE.Vector3,
     distToPlayer: number,
     targetYaw: number,
@@ -2031,73 +1989,6 @@ export class FirstGuardianBoss {
     }
   }
 
-  private spawnSpineBarrage(fwdX: number, fwdZ: number): void {
-    const parent = this.root.parent;
-    if (!parent) return;
-
-    const baseYaw = Math.atan2(fwdX, fwdZ);
-    const spreadAngles = [-0.36, 0, 0.36];
-    for (let i = 0; i < spreadAngles.length; i++) {
-      const ang = baseYaw + spreadAngles[i];
-      const dx = Math.sin(ang);
-      const dz = Math.cos(ang);
-      const mesh = new THREE.Mesh(this.projGeo, this.projMat);
-      const startPos = new THREE.Vector3(
-        this.position.x + dx * 2.6,
-        this.position.y + 1.15,
-        this.position.z + dz * 2.6,
-      );
-      mesh.position.copy(startPos);
-      mesh.scale.set(1.1, 0.85, 1.75);
-      mesh.rotation.y = ang;
-      parent.add(mesh);
-
-      this.projectiles.push({
-        mesh,
-        pos: startPos,
-        vel: new THREE.Vector3(dx * 15.0 * FOUNDING_SPEED_MULTIPLIER, 0, dz * 15.0 * FOUNDING_SPEED_MULTIPLIER),
-        life: 0,
-        maxLife: 1.85,
-        hitPlayer: false,
-      });
-    }
-  }
-
-  private updateProjectiles(
-    delta: number,
-    playerPos: THREE.Vector3,
-    playerProtectedByRescue: boolean,
-    callbacks: BossUpdateCallbacks,
-  ): void {
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      p.life += delta;
-      p.pos.x += p.vel.x * delta;
-      p.pos.z += p.vel.z * delta;
-      p.mesh.position.copy(p.pos);
-      p.mesh.rotation.z += delta * 6.5;
-
-      if (!p.hitPlayer && !playerProtectedByRescue && Math.abs(playerPos.y - (this.position.y + 0.1)) < 1.9) {
-        const d = Math.hypot(playerPos.x - p.pos.x, playerPos.z - p.pos.z);
-        if (d < 1.55) {
-          p.hitPlayer = true;
-          _tmpDir.copy(p.vel).normalize();
-          callbacks.onPlayerHit(
-            this.getFoundingScaledDamage(22),
-            'شظية شوكية للعملاق المؤسس',
-            _tmpDir,
-          );
-        }
-      }
-
-      const dCenter = Math.hypot(p.pos.x - ARENA_CENTER.x, p.pos.z - ARENA_CENTER.z);
-      if (p.life >= p.maxLife || dCenter > ARENA_RADIUS) {
-        p.mesh.parent?.remove(p.mesh);
-        this.projectiles.splice(i, 1);
-      }
-    }
-  }
-
   // -------------------------------------------------------------------------
   // POSE & ANIMATION IMPLEMENTATIONS
   // -------------------------------------------------------------------------
@@ -2395,7 +2286,6 @@ export class FirstGuardianBoss {
   }
 
   public dispose(): void {
-    this.clearProjectiles();
     this.models.dispose();
     this.geometries.forEach((g) => g.dispose());
     this.materials.forEach((m) => m.dispose());

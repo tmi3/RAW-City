@@ -95,8 +95,6 @@ export interface GiantInvasionCallbacks {
 }
 
 // Reusable scratch vectors (zero per-frame heap allocations inside update loop)
-const _tmpStart = new THREE.Vector3();
-const _tmpEnd = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
 const _tmpWallPos = new THREE.Vector3();
 const _tmpHitPos = new THREE.Vector3();

@@ -1485,6 +1485,13 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                       placeholder="اسم العدو"
                       className="px-3 py-2 bg-[#0e0d0b] border border-[#f5f0e8]/15 rounded-lg text-xs text-[#f5f0e8]"
                     />
+                    <input
+                      type="text"
+                      value={eRole}
+                      onChange={(e) => setERole(e.target.value)}
+                      placeholder="دور العدو (مثال: حارس قلعة)"
+                      className="px-3 py-2 bg-[#0e0d0b] border border-[#f5f0e8]/15 rounded-lg text-xs text-[#f5f0e8]"
+                    />
                     <div className="grid grid-cols-3 gap-2">
                       <input
                         type="number"
@@ -1579,7 +1586,9 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                           className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-[#12100d] border border-[#f5f0e8]/10 text-xs"
                         >
                           <div>
-                            <div className="font-bold text-[#ff9d92]">{en.nameAr}</div>
+                            <div className="font-bold text-[#ff9d92]">
+                              {en.nameAr} · <span className="text-[#d4a359]">{en.roleAr}</span>
+                            </div>
                             <div className="text-[11px] text-[#9e9484]">
                               صحة {en.maxHp} · ضرر {en.baseDamage} · +{en.rewardCoins} د.س · ({en.x},{' '}
                               {en.y}, {en.z}) · {en.updatedByName}
@@ -2164,10 +2173,18 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={async () => {
-                              await updateAccessCode(session.token, c.id, { regenerate: true });
-                              await loadWorkspace(session.token);
-                              notify('تمت إعادة توليد الكود بنجاح');
+                              setBusy(true);
+                              try {
+                                await updateAccessCode(session.token, c.id, { regenerate: true });
+                                await loadWorkspace(session.token);
+                                notify('تمت إعادة توليد الكود بنجاح');
+                              } catch (err) {
+                                fail(err);
+                              } finally {
+                                setBusy(false);
+                              }
                             }}
                             className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#1d1915] hover:bg-[#27211b] border border-[#f5f0e8]/15 text-[#f5f0e8] cursor-pointer"
                           >
@@ -2177,11 +2194,19 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                           {!c.revoked && (
                             <button
                               type="button"
+                              disabled={busy}
                               onClick={async () => {
-                                await updateAccessCode(session.token, c.id, {
-                                  enabled: !c.enabled,
-                                });
-                                await loadWorkspace(session.token);
+                                setBusy(true);
+                                try {
+                                  await updateAccessCode(session.token, c.id, {
+                                    enabled: !c.enabled,
+                                  });
+                                  await loadWorkspace(session.token);
+                                } catch (err) {
+                                  fail(err);
+                                } finally {
+                                  setBusy(false);
+                                }
                               }}
                               className="px-2.5 py-1.5 rounded bg-[#1d1915] border border-[#f5f0e8]/15 text-[#c5bba9] cursor-pointer"
                             >
@@ -2191,10 +2216,18 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                           {!c.revoked && (
                             <button
                               type="button"
+                              disabled={busy}
                               onClick={async () => {
-                                await updateAccessCode(session.token, c.id, { revoke: true });
-                                await loadWorkspace(session.token);
-                                notify('تم إلغاء الكود نهائياً');
+                                setBusy(true);
+                                try {
+                                  await updateAccessCode(session.token, c.id, { revoke: true });
+                                  await loadWorkspace(session.token);
+                                  notify('تم إلغاء الكود نهائياً');
+                                } catch (err) {
+                                  fail(err);
+                                } finally {
+                                  setBusy(false);
+                                }
                               }}
                               className="px-2.5 py-1.5 rounded bg-[#2a1715] border border-[#e05244]/40 text-[#ff9f94] cursor-pointer"
                             >
@@ -2203,9 +2236,17 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                           )}
                           <button
                             type="button"
+                            disabled={busy}
                             onClick={async () => {
-                              await deleteAccessCode(session.token, c.id);
-                              await loadWorkspace(session.token);
+                              setBusy(true);
+                              try {
+                                await deleteAccessCode(session.token, c.id);
+                                await loadWorkspace(session.token);
+                              } catch (err) {
+                                fail(err);
+                              } finally {
+                                setBusy(false);
+                              }
                             }}
                             className="p-1.5 text-[#9e9484] hover:text-[#ff8e82] cursor-pointer"
                           >
@@ -2351,10 +2392,18 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                       {isOwner && dev.role !== 'OWNER' && (
                         <button
                           type="button"
+                          disabled={busy}
                           onClick={async () => {
-                            await removeDeveloper(session.token, dev.id);
-                            await loadWorkspace(session.token);
-                            notify(`تمت إزالة المطور ${dev.name}`);
+                            setBusy(true);
+                            try {
+                              await removeDeveloper(session.token, dev.id);
+                              await loadWorkspace(session.token);
+                              notify(`تمت إزالة المطور ${dev.name}`);
+                            } catch (err) {
+                              fail(err);
+                            } finally {
+                              setBusy(false);
+                            }
                           }}
                           className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#2a1715] text-[#ff9f94] text-xs cursor-pointer"
                         >
@@ -2374,17 +2423,24 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                         >
                           <input
                             type="checkbox"
-                            disabled={!isOwner || dev.role === 'OWNER'}
+                            disabled={busy || !isOwner || dev.role === 'OWNER'}
                             checked={dev.permissions[pl.key]}
                             onChange={async (e) => {
                               if (!isOwner || dev.role === 'OWNER') return;
-                              const nextPerms = {
-                                ...dev.permissions,
-                                [pl.key]: e.target.checked,
-                              };
-                              await updateDeveloperPermissions(session.token, dev.id, nextPerms);
-                              await loadWorkspace(session.token);
-                              notify(`تم تحديث صلاحيات ${dev.name}`);
+                              setBusy(true);
+                              try {
+                                const nextPerms = {
+                                  ...dev.permissions,
+                                  [pl.key]: e.target.checked,
+                                };
+                                await updateDeveloperPermissions(session.token, dev.id, nextPerms);
+                                await loadWorkspace(session.token);
+                                notify(`تم تحديث صلاحيات ${dev.name}`);
+                              } catch (err) {
+                                fail(err);
+                              } finally {
+                                setBusy(false);
+                              }
                             }}
                             className="accent-[#d4a359]"
                           />
@@ -2634,17 +2690,25 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                   <div className="flex gap-2">
                     <button
                       type="button"
+                      disabled={busy}
                       onClick={async () => {
-                        const bundle = await exportRepoBundle(session.token);
-                        const blob = new Blob([JSON.stringify(bundle, null, 2)], {
-                          type: 'application/json',
-                        });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'raw-city-collab-bundle.json';
-                        a.click();
-                        URL.revokeObjectURL(url);
+                        setBusy(true);
+                        try {
+                          const bundle = await exportRepoBundle(session.token);
+                          const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+                            type: 'application/json',
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = 'raw-city-collab-bundle.json';
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        } catch (err) {
+                          fail(err);
+                        } finally {
+                          setBusy(false);
+                        }
                       }}
                       className="flex items-center gap-1 px-3 py-1.5 rounded bg-[#1d1915] border border-[#f5f0e8]/15 text-xs text-[#f5f0e8] cursor-pointer"
                     >
@@ -2661,6 +2725,7 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
                           if (!f) return;
+                          setBusy(true);
                           try {
                             const txt = await f.text();
                             const parsed = JSON.parse(txt) as { workingDraft?: CustomMapData };
@@ -2673,6 +2738,9 @@ export const DeveloperStudioModal: React.FC<DeveloperStudioModalProps> = ({
                             notify('تم استيراد حزمة المشروع بنجاح');
                           } catch (err) {
                             fail(err);
+                          } finally {
+                            e.target.value = '';
+                            setBusy(false);
                           }
                         }}
                       />

@@ -26,6 +26,7 @@ interface WarCommanderModalProps {
   onSummonCommander: () => { ok: boolean; messageAr: string };
   onUpgradeCommander: (mode: 'level' | 'rank') => { ok: boolean; messageAr: string };
   onSetGuardOrder: (order: GuardOrder) => void;
+  onTriggerAttackNow: () => void;
   onClose: () => void;
 }
 
@@ -73,6 +74,7 @@ export const WarCommanderModal: React.FC<WarCommanderModalProps> = ({
   onSummonCommander,
   onUpgradeCommander,
   onSetGuardOrder,
+  onTriggerAttackNow,
   onClose,
 }) => {
   const [feedback, setFeedback] = useState<{ ok: boolean; messageAr: string } | null>(null);
@@ -119,7 +121,26 @@ export const WarCommanderModal: React.FC<WarCommanderModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 flex-wrap">
+            {war.phase !== 'attack_active' && war.phase !== 'occupied' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onTriggerAttackNow();
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#dc2626] hover:bg-[#ef4444] text-white text-xs font-extrabold cursor-pointer transition-colors"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>
+                  {war.phase === 'victory' && war.wave === 1
+                    ? 'بدء الموجة الثانية الآن'
+                    : war.phase === 'liberated' || war.phase === 'victory'
+                      ? 'بدء هجوم جديد الآن'
+                      : 'بدء الهجوم الآن'}
+                </span>
+              </button>
+            )}
             <div className="flex items-center gap-3 text-xs font-mono-tabular">
               <span className="text-[#facc15] font-bold">
                 {coins.toLocaleString('en-US')} د.س

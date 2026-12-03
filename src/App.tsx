@@ -69,7 +69,8 @@ const INITIAL_HUD: HudSnapshot = {
   playerY: 0.1,
   playerZ: 16,
   headingDeg: 180,
-  fps: 60,
+  fps: 0,
+  frameTimeMs: 0,
   isPointerLocked: false,
   nearStarterChest: false,
   starterChestOpened: false,
@@ -877,6 +878,10 @@ export default function App() {
     },
     [performSave],
   );
+  const handleTriggerWarAttack = useCallback(() => {
+    engineRef.current?.triggerKingdomAttackNow();
+    performSave(true);
+  }, [performSave]);
   const handleOpenDeveloperStudioPaused = useCallback(() => {
     setShowDeveloperStudio(true);
     engineRef.current?.setMode('paused');
@@ -935,7 +940,6 @@ export default function App() {
           collabSession={collabSession}
           onContinue={handleContinue}
           onNewGame={handleNewGame}
-          onOpenPrivateMap={() => setShowPrivateMapModal(true)}
           onOpenDeveloperStudio={() => setShowDeveloperStudio(true)}
           onOpenSettings={() => setShowSettings(true)}
         />
@@ -986,6 +990,7 @@ export default function App() {
             onManualSave={handleManualSave}
             onReturnToMenu={handleReturnToMenu}
             onSetWarGuardOrder={handleSetWarGuardOrder}
+            onTriggerWarAttack={handleTriggerWarAttack}
           />
 
           {isMobileControls &&
@@ -1172,6 +1177,7 @@ export default function App() {
             engineRef.current?.setWarGuardOrder(order);
             performSave(true);
           }}
+          onTriggerAttackNow={handleTriggerWarAttack}
           onClose={() => {
             setShowWarCommander(false);
             if (screen === 'playing' && !isPaused) {

@@ -925,6 +925,10 @@ export function getItemImageUrl(itemId: string): string {
       drawBackdrop(ctx, '#332b20');
       drawWhetstone(ctx);
       break;
+    case 'shadow-shards':
+      drawBackdrop(ctx, '#1b1138');
+      drawShadowShards(ctx);
+      break;
     case 'shadow-shard': {
       drawBackdrop(ctx, '#281347');
       const sg = ctx.createLinearGradient(60, 26, 102, 134);

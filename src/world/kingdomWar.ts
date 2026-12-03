@@ -112,15 +112,20 @@ export interface KingdomStructureAnchor {
   radius: number;
 }
 
+export const PLAYER_SPAWN_SANCTUARY = {
+  x: 0,
+  z: 16,
+  radius: 13.5,
+} as const;
+
 export const KINGDOM_STRUCTURE_ANCHORS: KingdomStructureAnchor[] = [
   { id: 'struct-gate', nameAr: 'بوابة باب السلام المركزية', pos: new THREE.Vector3(0, 0, -10), radius: 5.2 },
-  { id: 'struct-chamber', nameAr: 'غرفة قيادة الجيش', pos: new THREE.Vector3(0, 0, 35), radius: 5.0 },
   { id: 'struct-upgrade', nameAr: 'ورشة الصقل والتطوير', pos: new THREE.Vector3(21, 0, -8), radius: 4.5 },
   { id: 'struct-mosque', nameAr: 'جامع النور الكبير', pos: new THREE.Vector3(36, 0, 10), radius: 6.5 },
-  { id: 'struct-hoodie', nameAr: 'دار السترات الحلبية', pos: new THREE.Vector3(13, 0, 31), radius: 4.5 },
-  { id: 'struct-food', nameAr: 'مطعم الياسمين', pos: new THREE.Vector3(-13, 0, 31), radius: 4.5 },
   { id: 'struct-souq', nameAr: 'سوق الحرير التراثي', pos: new THREE.Vector3(-34, 0, 14), radius: 5.2 },
   { id: 'struct-market', nameAr: 'خان العاصي', pos: new THREE.Vector3(-22, 0, -40), radius: 4.8 },
+  { id: 'struct-cafe', nameAr: 'مقهى الشام', pos: new THREE.Vector3(-22, 0, -19), radius: 4.5 },
+  { id: 'struct-gallery', nameAr: 'دار الفنون', pos: new THREE.Vector3(18, 0, -19), radius: 4.5 },
 ];
 
 export const OCCUPIED_DISTRICT_CONFIG: Array<{
@@ -177,8 +182,15 @@ interface WarMonsterActor {
   swingTimer: number;
   hitFlashTimer: number;
   targetStructureIdx: number;
+  laneX: number;
   phaseOffset: number;
   alive: boolean;
+  cachedTargetX: number;
+  cachedTargetZ: number;
+  cachedTargetKind: 'lane' | 'building' | 'citizen' | 'friendly';
+  retargetTimer: number;
+  lastGroundX: number;
+  lastGroundZ: number;
 }
 
 interface WarBossActor {
@@ -282,6 +294,12 @@ export interface WarSimulationCallbacks {
   onBossSkillSound?: (bossId: WarBossId) => void;
   onCommanderSkillSound?: () => void;
   onRebuildSound?: () => void;
+  findNearestCitizen?: (origin: THREE.Vector3, maxRange: number) => THREE.Vector3 | null;
+  onAttackCitizen?: (
+    attackerPos: THREE.Vector3,
+    range: number,
+    damage: number,
+  ) => { hit: boolean; hitPos: THREE.Vector3 | null; appliedDamage: number };
   onToast?: (msgAr: string) => void;
   onStateDirty: () => void;
 }
@@ -329,6 +347,7 @@ export class KingdomWarSystem {
   private warResultBannerAr: string | null = null;
   private activeBannerAr: string | null = null;
   private spawnSequenceSeed = 1;
+  private autoRearmTimer: number | null = null;
 
   constructor() {
     this.shadowDiscGeo = new THREE.CircleGeometry(0.68, 12);
@@ -411,7 +430,12 @@ export class KingdomWarSystem {
       this.spawnCommanderActor();
     }
 
+    this.autoRearmTimer = null;
+
     if (this.state.phase === 'countdown') {
+      if (this.state.attackStartAtEpochMs - nowEpochMs > WAR_COUNTDOWN_DURATION_MS) {
+        this.state.attackStartAtEpochMs = nowEpochMs + WAR_COUNTDOWN_DURATION_MS;
+      }
       const rem = this.state.attackStartAtEpochMs - nowEpochMs;
       if (rem <= 0) {
         this.beginAttackWave(this.state.wave, false);
@@ -424,6 +448,22 @@ export class KingdomWarSystem {
       this.spawnRebuildBeacons();
     } else if (this.state.phase === 'occupied') {
       this.spawnOccupiedGarrisons();
+    } else if (this.state.phase === 'victory' || this.state.phase === 'liberated') {
+      // Automatically queue the next invasion countdown when loading a completed war save
+      if (this.state.phase === 'victory' && this.state.wave === 1) {
+        this.state.wave = 2;
+      } else {
+        this.state.wave = 1;
+        this.state.rebuildProgress = 0;
+        this.state.occupiedDistrictsCleared = [];
+        this.state.warOutcomeProcessedWave = 0;
+        this.state.defeatedBossIds = [];
+        this.state.bossRewardClaimedIds = [];
+      }
+      this.state.phase = 'countdown';
+      this.state.kingdomIntegrity = 100;
+      this.state.attackStartAtEpochMs = nowEpochMs + WAR_COUNTDOWN_DURATION_MS;
+      this.spawnStagedArmy(this.state.wave);
     }
   }
 
@@ -622,9 +662,10 @@ export class KingdomWarSystem {
   private spawnGuards(): void {
     for (let i = 0; i < WAR_GUARD_COUNT; i++) {
       const rig = this.modelPool.createRoyalGuardRig();
-      const angle = (i / WAR_GUARD_COUNT) * Math.PI * 2;
-      const x = Math.cos(angle) * 6.5;
-      const z = -6 + Math.sin(angle) * 4.5;
+      // Stage guards forward at Bab al-Salam Gate defense line (never clustering on player spawn at z=16)
+      const col = i - (WAR_GUARD_COUNT - 1) * 0.5;
+      const x = col * 2.5;
+      const z = -12 - (i % 2) * 3.0;
       rig.root.position.set(x, 0, z);
       this.root.add(rig.root);
       this.guards.push({
@@ -633,10 +674,10 @@ export class KingdomWarSystem {
         rig,
         pos: new THREE.Vector3(x, 0, z),
         yaw: Math.PI,
-        hp: 460,
-        maxHp: 460,
-        damage: 46,
-        attackCooldown: 0.3 * (i % 3),
+        hp: 560,
+        maxHp: 560,
+        damage: 60,
+        attackCooldown: 0.25 * (i % 3),
         swingTimer: 0,
         respawnTimer: 0,
         phaseOffset: i * 0.77,
@@ -675,6 +716,7 @@ export class KingdomWarSystem {
     z: number,
     wave: 1 | 2,
     districtId?: string,
+    laneX?: number,
   ): WarMonsterActor {
     const rig = this.modelPool.createWarMonsterRig(type);
     const hpBoost = wave === 2 ? 1.45 : 1.0;
@@ -693,6 +735,15 @@ export class KingdomWarSystem {
     rig.root.position.set(x, 0, z);
     this.root.add(rig.root);
 
+    const assignedLane =
+      laneX !== undefined
+        ? laneX
+        : x < -12
+          ? -22
+          : x > 12
+            ? 22
+            : 0;
+
     return {
       id: `war-mob-${this.spawnSequenceSeed++}`,
       type,
@@ -710,8 +761,15 @@ export class KingdomWarSystem {
       swingTimer: 0,
       hitFlashTimer: 0,
       targetStructureIdx: Math.floor(Math.random() * KINGDOM_STRUCTURE_ANCHORS.length),
+      laneX: assignedLane,
       phaseOffset: Math.random() * Math.PI * 2,
       alive: true,
+      cachedTargetX: assignedLane,
+      cachedTargetZ: -18,
+      cachedTargetKind: 'lane',
+      retargetTimer: Math.random() * 0.25,
+      lastGroundX: x,
+      lastGroundZ: z,
     };
   }
 
@@ -748,26 +806,54 @@ export class KingdomWarSystem {
   private spawnStagedArmy(wave: 1 | 2): void {
     this.clearWaveEnemiesOnly();
     const counts = wave === 2 ? WAVE2_MONSTER_COUNTS : WAVE1_MONSTER_COUNTS;
-    const typesOrder: WarMonsterType[] = [];
-    for (let i = 0; i < counts.armored; i++) typesOrder.push('armored');
-    for (let i = 0; i < counts.fast; i++) typesOrder.push('fast');
-    for (let i = 0; i < counts.massive; i++) typesOrder.push('massive');
-    for (let i = 0; i < counts.ranged; i++) typesOrder.push('ranged');
 
-    // Stage them clearly visible on the northern ridge right outside Al-Jalaa Boulevard (z = -84..-108)
-    for (let i = 0; i < typesOrder.length; i++) {
-      const col = i % 18;
-      const row = Math.floor(i / 18);
-      const x = -48 + (col / 17) * 96 + ((row % 2) * 2.2 - 1.1);
-      const z = -85 - row * 5.5;
-      this.monsters.push(this.createMonsterActor(typesOrder[i], x, z, wave));
+    // Organized tactical echelons along 3 northern assault lanes (West -22, Center 0, East +22)
+    // Echelon 1: Armored Shield Vanguard (front line z = -65)
+    for (let i = 0; i < counts.armored; i++) {
+      const laneIdx = i % 3;
+      const laneCenter = laneIdx === 0 ? -24 : laneIdx === 1 ? 0 : 24;
+      const withinLane = Math.floor(i / 3);
+      const x = laneCenter + ((withinLane % 4) - 1.5) * 3.1;
+      const z = -65 - Math.floor(withinLane / 4) * 2.8;
+      this.monsters.push(this.createMonsterActor('armored', x, z, wave, undefined, laneCenter));
+    }
+
+    // Echelon 2: Massive Siege Ogres (second line z = -70)
+    for (let i = 0; i < counts.massive; i++) {
+      const laneIdx = i % 3;
+      const laneCenter = laneIdx === 0 ? -24 : laneIdx === 1 ? 0 : 24;
+      const withinLane = Math.floor(i / 3);
+      const x = laneCenter + ((withinLane % 3) - 1) * 4.2;
+      const z = -70 - Math.floor(withinLane / 3) * 3.4;
+      this.monsters.push(this.createMonsterActor('massive', x, z, wave, undefined, laneCenter));
+    }
+
+    // Echelon 3: Fast Flanking Raiders (left & right wings z = -72)
+    for (let i = 0; i < counts.fast; i++) {
+      const isLeft = i % 2 === 0;
+      const idxInWing = Math.floor(i / 2);
+      const laneCenter = isLeft ? -26 : 26;
+      const x = (isLeft ? -1 : 1) * (15 + (idxInWing % 5) * 5.2);
+      const z = -72 - Math.floor(idxInWing / 5) * 2.8;
+      this.monsters.push(this.createMonsterActor('fast', x, z, wave, undefined, laneCenter));
+    }
+
+    // Echelon 4: Ranged Void Warlocks (artillery backline z = -77)
+    for (let i = 0; i < counts.ranged; i++) {
+      const laneIdx = i % 3;
+      const laneCenter = laneIdx === 0 ? -22 : laneIdx === 1 ? 0 : 22;
+      const withinLane = Math.floor(i / 3);
+      const x = laneCenter + ((withinLane % 4) - 1.5) * 3.5;
+      const z = -77 - Math.floor(withinLane / 4) * 2.9;
+      this.monsters.push(this.createMonsterActor('ranged', x, z, wave, undefined, laneCenter));
     }
 
     const livingBossIds = (['war-boss-destruction', 'war-boss-hunter', 'war-boss-darkness'] as WarBossId[])
       .filter((bid) => !this.state.defeatedBossIds.includes(bid));
-    livingBossIds.forEach((bid, idx) => {
-      const x = (idx - (livingBossIds.length - 1) * 0.5) * 18;
-      this.bosses.push(this.createBossActor(bid, x, -91));
+    livingBossIds.forEach((bid) => {
+      const bx =
+        bid === 'war-boss-hunter' ? -15 : bid === 'war-boss-darkness' ? 15 : 0;
+      this.bosses.push(this.createBossActor(bid, bx, -68));
     });
   }
 
@@ -782,6 +868,65 @@ export class KingdomWarSystem {
         ? 'الموجة الثانية بدأت! الجيش الأقوى يقتحم المملكة الآن!'
         : 'بدأ الهجوم الأول على المملكة! 70 وحشاً والزعماء الثلاثة يقتحمون المدينة!';
     this.activeBannerTimer = 5.5;
+  }
+
+  public triggerAttackNow(cb: WarSimulationCallbacks, forceNewWave = false): boolean {
+    this.autoRearmTimer = null;
+    if ((this.state.phase === 'attack_active' || this.state.phase === 'occupied') && !forceNewWave) {
+      const anyAlive = this.monsters.some((m) => m.alive) || this.bosses.some((b) => b.alive);
+      if (anyAlive) {
+        cb.onToast?.('الهجوم جارٍ بالفعل في أنحاء المملكة!');
+        return false;
+      }
+    }
+
+    if (this.state.phase === 'countdown') {
+      this.state.attackStartAtEpochMs = Date.now();
+      this.beginAttackWave(this.state.wave, this.monsters.length === 0);
+      cb.onWarHornSound?.();
+      cb.onToast?.(`انطلق الهجوم ${this.state.wave === 2 ? 'الثاني' : 'الأول'} على المملكة الآن!`);
+      cb.onStateDirty();
+      return true;
+    }
+
+    if (this.state.phase === 'rebuilding') {
+      for (const rb of this.rebuildBeacons) {
+        rb.repaired = true;
+        rb.group.visible = false;
+      }
+      this.state.rebuildProgress = 100;
+      this.state.kingdomIntegrity = 100;
+      this.state.warOutcomeProcessedWave = 1;
+      this.beginAttackWave(2, true);
+      cb.onWarHornSound?.();
+      cb.onToast?.('بدأت الموجة الثانية على المملكة فوراً!');
+      cb.onStateDirty();
+      return true;
+    }
+
+    if (this.state.phase === 'victory' && this.state.wave === 1) {
+      this.state.kingdomIntegrity = 100;
+      this.state.warOutcomeProcessedWave = 1;
+      this.beginAttackWave(2, true);
+      cb.onWarHornSound?.();
+      cb.onToast?.('بدأت الموجة الثانية على المملكة الآن!');
+      cb.onStateDirty();
+      return true;
+    }
+
+    // Start a fresh Wave 1 invasion after Wave 2 victory or full liberation
+    this.state.wave = 1;
+    this.state.kingdomIntegrity = 100;
+    this.state.rebuildProgress = 0;
+    this.state.occupiedDistrictsCleared = [];
+    this.state.warOutcomeProcessedWave = 0;
+    this.state.defeatedBossIds = [];
+    this.state.bossRewardClaimedIds = [];
+    this.beginAttackWave(1, true);
+    cb.onWarHornSound?.();
+    cb.onToast?.('بدأ هجوم جديد على المملكة! استعد للدفاع!');
+    cb.onStateDirty();
+    return true;
   }
 
   private spawnRebuildBeacons(): void {
@@ -862,10 +1007,10 @@ export class KingdomWarSystem {
           this.state.warningBroadcastedWave = 2;
           this.spawnStagedArmy(2);
           this.activeBannerAr =
-            'اكتمل إعمار المملكة بنسبة 100%! تحذير: الموجة الثانية الأقوى قادمة خلال ساعتين!';
+            'اكتمل إعمار المملكة بنسبة 100%! تحذير: الموجة الثانية الأقوى قادمة خلال لحظات!';
           this.activeBannerTimer = 5.5;
           cb.onWarHornSound?.();
-          cb.onToast?.('تم إعمار المملكة! استعد للموجة الثانية خلال ساعتين');
+          cb.onToast?.('تم إعمار المملكة! استعد للموجة الثانية فوراً');
         } else {
           cb.onToast?.(`تم الترميم (${this.state.rebuildProgress}%) — أكمل بقية النقاط المتضررة`);
         }
@@ -956,6 +1101,42 @@ export class KingdomWarSystem {
       }
     }
     return bestPos;
+  }
+
+  /**
+   * Bodyguard target selector for Shadows: strongly prioritizes invaders threatening the character first.
+   */
+  public getPriorityCombatTarget(
+    playerPos: THREE.Vector3,
+    origin: THREE.Vector3,
+    maxRange: number,
+  ): THREE.Vector3 | null {
+    if (this.state.phase !== 'attack_active' && this.state.phase !== 'occupied') return null;
+
+    let threatPos: THREE.Vector3 | null = null;
+    let bestThreatDist = 18.0;
+
+    for (const b of this.bosses) {
+      if (!b.alive) continue;
+      const dp = Math.hypot(b.pos.x - playerPos.x, b.pos.z - playerPos.z);
+      const doDist = Math.hypot(b.pos.x - origin.x, b.pos.z - origin.z);
+      if (dp < bestThreatDist && doDist <= maxRange + 8) {
+        bestThreatDist = dp;
+        threatPos = b.pos;
+      }
+    }
+    for (const m of this.monsters) {
+      if (!m.alive) continue;
+      const dp = Math.hypot(m.pos.x - playerPos.x, m.pos.z - playerPos.z);
+      const doDist = Math.hypot(m.pos.x - origin.x, m.pos.z - origin.z);
+      if (dp < bestThreatDist && doDist <= maxRange + 8) {
+        bestThreatDist = dp;
+        threatPos = m.pos;
+      }
+    }
+    if (threatPos) return threatPos;
+
+    return this.getNearestCombatTarget(origin, maxRange);
   }
 
   public applyPlayerOrShadowAoE(
@@ -1087,8 +1268,9 @@ export class KingdomWarSystem {
       if (this.state.occupiedDistrictsCleared.length >= OCCUPIED_DISTRICT_CONFIG.length) {
         this.state.phase = 'liberated';
         this.state.kingdomIntegrity = 100;
-        this.warResultBannerAr = 'تم تحرير المملكة بالكامل وعادت المتاجر للعمل!';
-        this.resultBannerTimer = 7.0;
+        this.autoRearmTimer = 6.0;
+        this.warResultBannerAr = 'تم تحرير المملكة بالكامل وعادت المتاجر! موجة جديدة ستبدأ خلال لحظات!';
+        this.resultBannerTimer = 6.0;
         cb.onGrantWarVictoryBonus('liberation', 10000, 15);
         cb.onWarHornSound?.();
       }
@@ -1143,6 +1325,49 @@ export class KingdomWarSystem {
       rb.ring.rotation.z += dt * 1.5;
     }
 
+    this.animFrameTick = (this.animFrameTick + 1) & 1023;
+
+    // Auto-rearm next invasion after victory or liberation so attacks keep happening
+    if (this.state.phase === 'victory' || this.state.phase === 'liberated') {
+      if (this.autoRearmTimer === null) {
+        this.autoRearmTimer = this.state.phase === 'victory' && this.state.wave === 1 ? 5.0 : 6.0;
+      } else {
+        this.autoRearmTimer -= dt;
+      }
+      if (this.autoRearmTimer <= 0) {
+        this.autoRearmTimer = null;
+        if (this.state.phase === 'victory' && this.state.wave === 1) {
+          this.state.wave = 2;
+          this.state.phase = 'countdown';
+          this.state.kingdomIntegrity = 100;
+          this.state.warningBroadcastedWave = 2;
+          this.state.attackStartAtEpochMs = nowEpochMs + WAR_COUNTDOWN_DURATION_MS;
+          this.spawnStagedArmy(2);
+          this.activeBannerAr = 'تحذير: الموجة الثانية الأقوى تحتشد للهجوم الآن!';
+          this.activeBannerTimer = 4.5;
+          cb.onWarHornSound?.();
+          cb.onToast?.('الموجة الثانية تقترب الآن!');
+        } else {
+          this.state.wave = 1;
+          this.state.phase = 'countdown';
+          this.state.kingdomIntegrity = 100;
+          this.state.rebuildProgress = 0;
+          this.state.occupiedDistrictsCleared = [];
+          this.state.warOutcomeProcessedWave = 0;
+          this.state.defeatedBossIds = [];
+          this.state.bossRewardClaimedIds = [];
+          this.state.warningBroadcastedWave = 1;
+          this.state.attackStartAtEpochMs = nowEpochMs + WAR_COUNTDOWN_DURATION_MS;
+          this.spawnStagedArmy(1);
+          this.activeBannerAr = 'جيش جديد يحتشد شمال المملكة لهجوم وشيك!';
+          this.activeBannerTimer = 4.5;
+          cb.onWarHornSound?.();
+          cb.onToast?.('جيش جديد يحتشد للهجوم على المملكة!');
+        }
+        cb.onStateDirty();
+      }
+    }
+
     // Countdown handling (strictly zero premature fighting before 0)
     if (this.state.phase === 'countdown') {
       const rem = this.state.attackStartAtEpochMs - nowEpochMs;
@@ -1157,20 +1382,22 @@ export class KingdomWarSystem {
           cb.onDistantArmyAmbience?.();
         }
         // Distance-throttle idle animations for distant northern ridge staged army
-        this.animFrameTick = (this.animFrameTick + 1) & 1023;
         for (let i = 0; i < this.monsters.length; i++) {
           const m = this.monsters[i];
           const dx = m.pos.x - cb.playerPos.x;
           const dz = m.pos.z - cb.playerPos.z;
           const distSq = dx * dx + dz * dz;
-          if (distSq <= 2500) {
-            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt);
-          } else if (distSq <= 7225 && (i + this.animFrameTick) % 4 === 0) {
-            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt * 4);
+          if (distSq <= 1600 && ((i + this.animFrameTick) & 1) === 0) {
+            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt * 2);
+          } else if (distSq <= 6400 && (i + this.animFrameTick) % 5 === 0) {
+            this.modelPool.animateRig(m.rig, 0, 0, this.elapsed, m.phaseOffset, dt * 5);
           }
         }
-        for (const b of this.bosses) {
-          this.modelPool.animateRig(b.rig, 0, 0, this.elapsed, b.phaseOffset, dt);
+        for (let i = 0; i < this.bosses.length; i++) {
+          const b = this.bosses[i];
+          if (((i + this.animFrameTick) & 1) === 0) {
+            this.modelPool.animateRig(b.rig, 0, 0, this.elapsed, b.phaseOffset, dt * 2);
+          }
         }
       }
     }
@@ -1179,54 +1406,90 @@ export class KingdomWarSystem {
     this.updateGuardsAndCommander(dt, cb);
 
     // Update Attacking / Occupied Monsters, Bosses & Projectiles
-    if (this.state.phase === 'attack_active' || this.state.phase === 'occupied') {
+    const isCombatPhase = this.state.phase === 'attack_active' || this.state.phase === 'occupied';
+    if (isCombatPhase) {
       this.updateWarMonsters(dt, cb);
       this.updateWarBosses(dt, cb);
       this.updateProjectiles(dt, cb);
       this.checkWaveOutcome(cb);
     }
 
-    // Update single pooled InstancedMesh contact shadows for smooth performance
-    let shadowIdx = 0;
-    const pushShadow = (pos: THREE.Vector3, scale: number) => {
-      if (shadowIdx >= MAX_CONTACT_SHADOWS) return;
-      _tmpVec.set(pos.x, Math.max(0.03, pos.y + 0.03), pos.z);
-      _dummyScale.setScalar(scale);
-      _dummyMatrix.compose(_tmpVec, _dummyQuat, _dummyScale);
-      this.shadowDiscMesh.setMatrixAt(shadowIdx++, _dummyMatrix);
-    };
+    // Update single pooled InstancedMesh contact shadows (every frame in combat, throttled otherwise)
+    if (isCombatPhase || (this.animFrameTick & 3) === 0) {
+      let shadowIdx = 0;
+      const pushShadow = (pos: THREE.Vector3, scale: number) => {
+        if (shadowIdx >= MAX_CONTACT_SHADOWS) return;
+        _tmpVec.set(pos.x, Math.max(0.03, pos.y + 0.03), pos.z);
+        _dummyScale.setScalar(scale);
+        _dummyMatrix.compose(_tmpVec, _dummyQuat, _dummyScale);
+        this.shadowDiscMesh.setMatrixAt(shadowIdx++, _dummyMatrix);
+      };
 
-    for (const m of this.monsters) {
-      if (!m.alive) continue;
-      pushShadow(m.pos, m.type === 'massive' ? 1.55 : 0.95);
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        pushShadow(m.pos, m.type === 'massive' ? 1.55 : 0.95);
+      }
+      for (const b of this.bosses) {
+        if (!b.alive) continue;
+        pushShadow(b.pos, 2.3);
+      }
+      for (const g of this.guards) {
+        if (g.respawnTimer > 0) continue;
+        pushShadow(g.pos, 0.9);
+      }
+      if (this.commander && this.commander.respawnTimer <= 0) {
+        pushShadow(this.commander.pos, 1.45);
+      }
+      this.shadowDiscMesh.count = shadowIdx;
+      this.shadowDiscMesh.instanceMatrix.needsUpdate = true;
     }
-    for (const b of this.bosses) {
-      if (!b.alive) continue;
-      pushShadow(b.pos, 2.3);
+  }
+
+  private isInSpawnSanctuary(x: number, z: number, extraMargin = 0): boolean {
+    const r = PLAYER_SPAWN_SANCTUARY.radius + extraMargin;
+    const dx = x - PLAYER_SPAWN_SANCTUARY.x;
+    const dz = z - PLAYER_SPAWN_SANCTUARY.z;
+    return dx * dx + dz * dz < r * r;
+  }
+
+  private enforceOutsideSpawnSanctuary(pos: THREE.Vector3, margin = 0): void {
+    const minR = PLAYER_SPAWN_SANCTUARY.radius + margin;
+    const dx = pos.x - PLAYER_SPAWN_SANCTUARY.x;
+    const dz = pos.z - PLAYER_SPAWN_SANCTUARY.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minR * minR) {
+      const dist = Math.sqrt(distSq);
+      if (dist > 0.01) {
+        pos.x = PLAYER_SPAWN_SANCTUARY.x + (dx / dist) * minR;
+        pos.z = PLAYER_SPAWN_SANCTUARY.z + (dz / dist) * minR;
+      } else {
+        pos.x = PLAYER_SPAWN_SANCTUARY.x;
+        pos.z = PLAYER_SPAWN_SANCTUARY.z - minR;
+      }
     }
-    for (const g of this.guards) {
-      if (g.respawnTimer > 0) continue;
-      pushShadow(g.pos, 0.9);
-    }
-    if (this.commander && this.commander.respawnTimer <= 0) {
-      pushShadow(this.commander.pos, 1.45);
-    }
-    this.shadowDiscMesh.count = shadowIdx;
-    this.shadowDiscMesh.instanceMatrix.needsUpdate = true;
   }
 
   private getGuardTargetPosition(guardIdx: number, cb: WarSimulationCallbacks): THREE.Vector3 {
     const order = this.state.guardOrder;
-    const ang = (guardIdx / WAR_GUARD_COUNT) * Math.PI * 2;
+    const col = guardIdx - (WAR_GUARD_COUNT - 1) * 0.5;
+    const playerInSpawn = this.isInSpawnSanctuary(cb.playerPos.x, cb.playerPos.z, -1.5);
+
     if (order === 'protect_gate') {
-      _tmpVec.set(Math.cos(ang) * 7.2, 0, -10 + Math.sin(ang) * 4.5);
+      _tmpVec.set(col * 2.3, 0, -11.5 - (guardIdx % 2) * 2.4);
     } else if (order === 'protect_player') {
-      _tmpVec.set(cb.playerPos.x + Math.cos(ang) * 4.4, 0, cb.playerPos.z + Math.sin(ang) * 4.4);
+      // Never crowd on the spawn point: guard the Bab al-Salam Gate line while player is at spawn,
+      // and escort closely around the hero once they step out into the battle.
+      if (playerInSpawn) {
+        _tmpVec.set(col * 2.4, 0, -12 - (guardIdx % 2) * 2.5);
+      } else {
+        const ang = (guardIdx / WAR_GUARD_COUNT) * Math.PI * 2;
+        _tmpVec.set(cb.playerPos.x + Math.cos(ang) * 4.2, 0, cb.playerPos.z + Math.sin(ang) * 4.2);
+      }
     } else if (order === 'defend') {
-      _tmpVec.set(Math.cos(ang) * 14, 0, 12 + Math.sin(ang) * 12);
+      _tmpVec.set(col * 3.0, 0, -14 - (guardIdx % 2) * 3.0);
     } else {
       // 'attack' -> spearhead north of Central Gate
-      _tmpVec.set(Math.cos(ang) * 16, 0, -28 + Math.sin(ang) * 8);
+      _tmpVec.set(col * 3.5, 0, -28 - (guardIdx % 2) * 3.0);
     }
     return _tmpVec;
   }
@@ -1262,6 +1525,44 @@ export class KingdomWarSystem {
     return null;
   }
 
+  private findGuardHelpEnemy(
+    guardPos: THREE.Vector3,
+    cb: WarSimulationCallbacks,
+    maxSearchRange: number,
+  ): { kind: 'boss'; actor: WarBossActor } | { kind: 'mob'; actor: WarMonsterActor } | null {
+    // Prioritize attackers threatening the character within 20m first
+    let playerThreatMob: WarMonsterActor | null = null;
+    let playerThreatBoss: WarBossActor | null = null;
+    let bestPlayerThreatDist = 20.0;
+
+    if (!cb.inBossArena) {
+      for (const b of this.bosses) {
+        if (!b.alive) continue;
+        const dp = Math.hypot(b.pos.x - cb.playerPos.x, b.pos.z - cb.playerPos.z);
+        const dg = Math.hypot(b.pos.x - guardPos.x, b.pos.z - guardPos.z);
+        if (dp < bestPlayerThreatDist && dg <= maxSearchRange) {
+          bestPlayerThreatDist = dp;
+          playerThreatBoss = b;
+          playerThreatMob = null;
+        }
+      }
+      for (const m of this.monsters) {
+        if (!m.alive) continue;
+        const dp = Math.hypot(m.pos.x - cb.playerPos.x, m.pos.z - cb.playerPos.z);
+        const dg = Math.hypot(m.pos.x - guardPos.x, m.pos.z - guardPos.z);
+        if (dp < bestPlayerThreatDist && dg <= maxSearchRange) {
+          bestPlayerThreatDist = dp;
+          playerThreatMob = m;
+          playerThreatBoss = null;
+        }
+      }
+    }
+
+    if (playerThreatBoss) return { kind: 'boss', actor: playerThreatBoss };
+    if (playerThreatMob) return { kind: 'mob', actor: playerThreatMob };
+    return this.findClosestActiveEnemy(guardPos, maxSearchRange);
+  }
+
   private updateGuardsAndCommander(dt: number, cb: WarSimulationCallbacks): void {
     const isFighting = this.state.phase === 'attack_active' || this.state.phase === 'occupied';
     const cmdAlive = Boolean(this.commander && this.commander.respawnTimer <= 0);
@@ -1272,13 +1573,13 @@ export class KingdomWarSystem {
           ? 1.15
           : 1.0;
 
-    // Update 8 Kingdom Guards
+    // Update 8 Kingdom Guards — rally to help the character & defend the city
     for (const g of this.guards) {
       if (g.respawnTimer > 0) {
         g.respawnTimer = Math.max(0, g.respawnTimer - dt);
         if (g.respawnTimer === 0) {
           g.hp = g.maxHp;
-          g.pos.set(((g.index % 4) - 1.5) * 4, 0, -10);
+          g.pos.set(((g.index % 4) - 1.5) * 4, 0, -12);
           g.rig.root.visible = true;
         }
         continue;
@@ -1288,13 +1589,13 @@ export class KingdomWarSystem {
 
       const searchRadius =
         this.state.guardOrder === 'attack'
-          ? 85
-          : this.state.guardOrder === 'defend'
-            ? 24
-            : this.state.guardOrder === 'protect_gate'
-              ? 18
-              : 14;
-      const enemy = isFighting ? this.findClosestActiveEnemy(g.pos, searchRadius) : null;
+          ? 90
+          : this.state.guardOrder === 'protect_player'
+            ? 75
+            : this.state.guardOrder === 'defend'
+              ? 48
+              : 32;
+      const enemy = isFighting ? this.findGuardHelpEnemy(g.pos, cb, searchRadius) : null;
       let moveSpd = 0;
 
       if (enemy) {
@@ -1303,20 +1604,20 @@ export class KingdomWarSystem {
         const dz = ePos.z - g.pos.z;
         const dist = Math.hypot(dx, dz);
         g.yaw = Math.atan2(dx, dz);
-        const reach = enemy.kind === 'boss' ? 3.1 : 2.3;
+        const reach = enemy.kind === 'boss' ? 3.2 : 2.4;
         if (dist > reach) {
-          moveSpd = 5.6;
+          moveSpd = 6.8;
           g.pos.x += (dx / dist) * moveSpd * dt;
           g.pos.z += (dz / dist) * moveSpd * dt;
         } else if (g.attackCooldown <= 0) {
-          g.attackCooldown = 1.05;
+          g.attackCooldown = 0.85;
           g.swingTimer = 0.34;
           const dmg = Math.round(g.damage * buffMult);
           if (enemy.kind === 'boss') {
             enemy.actor.hp = Math.max(0, enemy.actor.hp - dmg);
             if (enemy.actor.hp <= 0) this.handleBossDefeated(enemy.actor, cb);
           } else {
-            const finalD = Math.max(6, Math.round(dmg * (1 - enemy.actor.armorReduction)));
+            const finalD = Math.max(8, Math.round(dmg * (1 - enemy.actor.armorReduction)));
             enemy.actor.hp = Math.max(0, enemy.actor.hp - finalD);
             if (enemy.actor.hp <= 0) this.handleMonsterDefeated(enemy.actor, cb);
           }
@@ -1329,7 +1630,7 @@ export class KingdomWarSystem {
         const dist = Math.hypot(dx, dz);
         if (dist > 0.7) {
           g.yaw = Math.atan2(dx, dz);
-          moveSpd = dist > 5 ? 5.8 : 3.8;
+          moveSpd = dist > 5 ? 6.2 : 4.2;
           g.pos.x += (dx / dist) * moveSpd * dt;
           g.pos.z += (dz / dist) * moveSpd * dt;
         }
@@ -1492,7 +1793,7 @@ export class KingdomWarSystem {
     preferPlayer: boolean,
   ): THREE.Vector3 {
     let bestDist = Infinity;
-    let bestPos: THREE.Vector3 = cb.playerPos;
+    let bestPos: THREE.Vector3 | null = null;
 
     if (!preferPlayer) {
       for (const g of this.guards) {
@@ -1512,42 +1813,127 @@ export class KingdomWarSystem {
       }
     }
 
-    if (!cb.inBossArena) {
+    // Never chase into the player spawn sanctuary; engage player once they step out to fight
+    if (!cb.inBossArena && !this.isInSpawnSanctuary(cb.playerPos.x, cb.playerPos.z)) {
       const dp = Math.hypot(cb.playerPos.x - origin.x, cb.playerPos.z - origin.z);
-      if (dp < bestDist + (preferPlayer ? 12 : 0)) {
+      if (!bestPos || dp < bestDist + (preferPlayer ? 14 : 0)) {
+        bestDist = dp;
         bestPos = cb.playerPos;
       }
+    }
+
+    if (!bestPos) {
+      // Fallback to nearest guard or citizen or Bab al-Salam Gate
+      for (const g of this.guards) {
+        if (g.respawnTimer > 0) continue;
+        const d = Math.hypot(g.pos.x - origin.x, g.pos.z - origin.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = g.pos;
+        }
+      }
+    }
+    if (!bestPos) {
+      const citizen = cb.findNearestCitizen?.(origin, 65);
+      if (citizen) return citizen;
+      return KINGDOM_STRUCTURE_ANCHORS[0].pos;
     }
     return bestPos;
   }
 
   private updateWarMonsters(dt: number, cb: WarSimulationCallbacks): void {
-    for (const m of this.monsters) {
+    const mobCount = this.monsters.length;
+    for (let i = 0; i < mobCount; i++) {
+      const m = this.monsters[i];
       if (!m.alive) continue;
       if (m.attackCooldown > 0) m.attackCooldown = Math.max(0, m.attackCooldown - dt);
       if (m.swingTimer > 0) m.swingTimer = Math.max(0, m.swingTimer - dt);
       if (m.hitFlashTimer > 0) m.hitFlashTimer = Math.max(0, m.hitFlashTimer - dt);
+      m.retargetTimer -= dt;
 
-      let targetPos: THREE.Vector3;
-      let isTargetingBuilding = false;
-      let structure: KingdomStructureAnchor | null = null;
+      let targetX = m.cachedTargetX;
+      let targetZ = m.cachedTargetZ;
+      let isTargetingBuilding = m.cachedTargetKind === 'building';
+      let isTargetingCitizen = m.cachedTargetKind === 'citizen';
+      let structure: KingdomStructureAnchor | null = isTargetingBuilding
+        ? KINGDOM_STRUCTURE_ANCHORS[m.targetStructureIdx % KINGDOM_STRUCTURE_ANCHORS.length]
+        : null;
 
-      if (m.type === 'massive' && this.state.phase === 'attack_active') {
-        structure = KINGDOM_STRUCTURE_ANCHORS[m.targetStructureIdx % KINGDOM_STRUCTURE_ANCHORS.length];
-        targetPos = structure.pos;
-        isTargetingBuilding = true;
-      } else {
-        targetPos = this.findClosestFriendlyTarget(m.pos, cb, m.type === 'fast');
+      // Phase 1: Organized lane march down the northern avenues before dispersing at z >= -26
+      if (this.state.phase === 'attack_active' && m.pos.z < -26) {
+        targetX = m.laneX;
+        targetZ = -18;
+        isTargetingBuilding = false;
+        isTargetingCitizen = false;
+        structure = null;
+        m.cachedTargetKind = 'lane';
+        m.cachedTargetX = targetX;
+        m.cachedTargetZ = targetZ;
+      } else if (m.retargetTimer <= 0 || m.cachedTargetKind === 'lane') {
+        m.retargetTimer = 0.28 + (i % 5) * 0.04;
+        if (m.type === 'massive' && this.state.phase === 'attack_active') {
+          structure = KINGDOM_STRUCTURE_ANCHORS[m.targetStructureIdx % KINGDOM_STRUCTURE_ANCHORS.length];
+          targetX = structure.pos.x;
+          targetZ = structure.pos.z;
+          isTargetingBuilding = true;
+          isTargetingCitizen = false;
+          m.cachedTargetKind = 'building';
+        } else if (m.type === 'fast') {
+          const nearbyDefenderDist =
+            !cb.inBossArena && !this.isInSpawnSanctuary(cb.playerPos.x, cb.playerPos.z)
+              ? Math.hypot(cb.playerPos.x - m.pos.x, cb.playerPos.z - m.pos.z)
+              : Infinity;
+          const citizenPos = nearbyDefenderDist > 9.5 ? cb.findNearestCitizen?.(m.pos, 52) ?? null : null;
+          if (citizenPos) {
+            targetX = citizenPos.x;
+            targetZ = citizenPos.z;
+            isTargetingCitizen = true;
+            isTargetingBuilding = false;
+            m.cachedTargetKind = 'citizen';
+          } else {
+            const fp = this.findClosestFriendlyTarget(m.pos, cb, true);
+            targetX = fp.x;
+            targetZ = fp.z;
+            isTargetingCitizen = false;
+            isTargetingBuilding = false;
+            m.cachedTargetKind = 'friendly';
+          }
+        } else {
+          const friendlyPos = this.findClosestFriendlyTarget(m.pos, cb, false);
+          const fDist = Math.hypot(friendlyPos.x - m.pos.x, friendlyPos.z - m.pos.z);
+          if (fDist > 16) {
+            const citizenPos = cb.findNearestCitizen?.(m.pos, 24) ?? null;
+            if (citizenPos) {
+              targetX = citizenPos.x;
+              targetZ = citizenPos.z;
+              isTargetingCitizen = true;
+              m.cachedTargetKind = 'citizen';
+            } else {
+              targetX = friendlyPos.x;
+              targetZ = friendlyPos.z;
+              isTargetingCitizen = false;
+              m.cachedTargetKind = 'friendly';
+            }
+          } else {
+            targetX = friendlyPos.x;
+            targetZ = friendlyPos.z;
+            isTargetingCitizen = false;
+            m.cachedTargetKind = 'friendly';
+          }
+          isTargetingBuilding = false;
+        }
+        m.cachedTargetX = targetX;
+        m.cachedTargetZ = targetZ;
       }
 
-      const dx = targetPos.x - m.pos.x;
-      const dz = targetPos.z - m.pos.z;
+      const dx = targetX - m.pos.x;
+      const dz = targetZ - m.pos.z;
       const dist = Math.hypot(dx, dz);
       m.yaw = Math.atan2(dx, dz);
 
       let moveSpd = 0;
       const stopDist =
-        m.type === 'ranged'
+        m.type === 'ranged' && m.pos.z >= -26
           ? 12.5
           : isTargetingBuilding && structure
             ? structure.radius + 1.2
@@ -1555,51 +1941,98 @@ export class KingdomWarSystem {
 
       if (dist > stopDist) {
         moveSpd = m.moveSpeed;
-        m.pos.x += (dx / dist) * moveSpd * dt;
-        m.pos.z += (dz / dist) * moveSpd * dt;
-      } else if (m.type === 'ranged' && dist < 8.5) {
-        // Kite backward slightly
+        m.pos.x += (dx / Math.max(0.01, dist)) * moveSpd * dt;
+        m.pos.z += (dz / Math.max(0.01, dist)) * moveSpd * dt;
+      } else if (m.type === 'ranged' && dist < 8.5 && m.pos.z >= -26) {
+        // Kite backward slightly to maintain firing line
         moveSpd = m.moveSpeed * 0.65;
-        m.pos.x -= (dx / dist) * moveSpd * dt;
-        m.pos.z -= (dz / dist) * moveSpd * dt;
+        m.pos.x -= (dx / Math.max(0.01, dist)) * moveSpd * dt;
+        m.pos.z -= (dz / Math.max(0.01, dist)) * moveSpd * dt;
       }
 
-      if (m.attackCooldown <= 0 && dist <= m.attackRange + (isTargetingBuilding && structure ? structure.radius : 0.4)) {
+      const dxCam = m.pos.x - cb.playerPos.x;
+      const dzCam = m.pos.z - cb.playerPos.z;
+      const distSqCam = dxCam * dxCam + dzCam * dzCam;
+
+      // Organized separation steering within visible combat range (staggered at mid-range)
+      if (distSqCam <= 2304 && (distSqCam <= 676 || ((i + this.animFrameTick) & 1) === 0)) {
+        for (let j = i + 1; j < mobCount; j++) {
+          const other = this.monsters[j];
+          if (!other.alive) continue;
+          const sdx = m.pos.x - other.pos.x;
+          if (sdx > 2.0 || sdx < -2.0) continue;
+          const sdz = m.pos.z - other.pos.z;
+          if (sdz > 2.0 || sdz < -2.0) continue;
+          const sSq = sdx * sdx + sdz * sdz;
+          if (sSq > 0.0001 && sSq < 3.6) {
+            const sDist = Math.sqrt(sSq);
+            const push = (1.9 - sDist) * 0.35;
+            const nx = sdx / sDist;
+            const nz = sdz / sDist;
+            m.pos.x += nx * push;
+            m.pos.z += nz * push;
+            other.pos.x -= nx * push;
+            other.pos.z -= nz * push;
+          }
+        }
+      }
+
+      // Keep attackers out of the player's spawn sanctuary
+      this.enforceOutsideSpawnSanctuary(m.pos, 0.4);
+
+      if (
+        m.pos.z >= -32 &&
+        m.attackCooldown <= 0 &&
+        dist <= m.attackRange + (isTargetingBuilding && structure ? structure.radius : 0.4)
+      ) {
         m.attackCooldown = m.type === 'fast' ? 0.95 : m.type === 'ranged' ? 1.85 : 1.45;
         m.swingTimer = 0.36;
         if (m.type === 'ranged') {
-          this.spawnProjectile(m.pos, targetPos, 17.5, m.damage, false);
+          _tmpVec.set(targetX, m.pos.y, targetZ);
+          this.spawnProjectile(m.pos, _tmpVec, 17.5, m.damage, false);
         } else if (isTargetingBuilding && structure && this.state.phase === 'attack_active') {
           this.state.kingdomIntegrity = Math.max(0, this.state.kingdomIntegrity - 0.38);
           cb.combatVfx.spawnHitSparks(structure.pos, 'combo', 0xf97316);
-          // Also splash nearby defenders blocking the gate
           this.damageNearestFriendly(m.pos, Math.round(m.damage * 0.7), 'وحش ضخم', m.attackRange + 0.8, cb);
         } else {
-          this.damageNearestFriendly(
+          const hitFriendly = this.damageNearestFriendly(
             m.pos,
             m.damage,
             m.type === 'fast' ? 'وحش سريع' : m.type === 'armored' ? 'وحش مدرع' : 'وحش غازٍ',
             m.attackRange + 0.8,
             cb,
           );
+          if ((!hitFriendly || isTargetingCitizen) && cb.onAttackCitizen) {
+            const citHit = cb.onAttackCitizen(m.pos, m.attackRange + 1.0, m.damage);
+            if (citHit.hit && citHit.hitPos) {
+              cb.combatVfx.spawnHitSparks(citHit.hitPos, 'normal', 0xef4444);
+            }
+          }
         }
       }
 
       // Clamp into playable valley while letting northern ridge army march inside z >= -74 cleanly
       m.pos.x = THREE.MathUtils.clamp(m.pos.x, -82, 86);
       m.pos.z = THREE.MathUtils.clamp(m.pos.z, -110, 64);
-      m.pos.y = cb.physics.getGroundAt(m.pos.x, m.pos.z, m.pos.y + 1.0).height;
+
+      const gdx = m.pos.x - m.lastGroundX;
+      const gdz = m.pos.z - m.lastGroundZ;
+      if (gdx * gdx + gdz * gdz > (distSqCam <= 576 ? 0.015 : 0.12)) {
+        m.lastGroundX = m.pos.x;
+        m.lastGroundZ = m.pos.z;
+        m.pos.y = cb.physics.getGroundAt(m.pos.x, m.pos.z, m.pos.y + 1.0).height;
+      }
+
       m.rig.root.position.copy(m.pos);
       m.rig.root.rotation.y = m.yaw;
 
       const sp = m.swingTimer > 0 ? 1 - m.swingTimer / 0.36 : 0;
-      const dxCam = m.pos.x - cb.playerPos.x;
-      const dzCam = m.pos.z - cb.playerPos.z;
-      const distSqCam = dxCam * dxCam + dzCam * dzCam;
-      if (distSqCam <= 2025) {
+      if (distSqCam <= 900) {
         this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt);
-      } else if (distSqCam <= 5625 && ((this.animFrameTick + m.targetStructureIdx) & 1) === 0) {
+      } else if (distSqCam <= 2500 && ((i + this.animFrameTick) & 1) === 0) {
         this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt * 2);
+      } else if (distSqCam <= 5625 && ((i + this.animFrameTick) & 3) === 0) {
+        this.modelPool.animateRig(m.rig, moveSpd, sp, this.elapsed, m.phaseOffset, dt * 4);
       }
     }
   }
@@ -1630,6 +2063,7 @@ export class KingdomWarSystem {
             const stopShort = dashDist > 1.6 ? (dashDist - 1.2) / dashDist : 1;
             b.pos.x = THREE.MathUtils.clamp(b.pos.x + dashDx * stopShort, -82, 86);
             b.pos.z = THREE.MathUtils.clamp(b.pos.z + dashDz * stopShort, -108, 64);
+            this.enforceOutsideSpawnSanctuary(b.pos, 1.0);
             b.pos.y = cb.physics.getGroundAt(b.pos.x, b.pos.z, b.pos.y + 1.2).height;
             b.yaw = Math.atan2(dashDx, dashDz);
             b.rig.root.position.copy(b.pos);
@@ -1648,6 +2082,7 @@ export class KingdomWarSystem {
             6.2,
             cb,
           );
+          cb.onAttackCitizen?.(b.telegraphPos, 6.0, 22);
           b.telegraphKind = 'none';
         }
         this.modelPool.animateRig(b.rig, 0, 0.28, this.elapsed, b.phaseOffset, dt);
@@ -1679,14 +2114,17 @@ export class KingdomWarSystem {
 
       if (dist > desiredStop) {
         moveSpd = b.spec.moveSpeed;
-        b.pos.x += (dx / dist) * moveSpd * dt;
-        b.pos.z += (dz / dist) * moveSpd * dt;
+        b.pos.x += (dx / Math.max(0.01, dist)) * moveSpd * dt;
+        b.pos.z += (dz / Math.max(0.01, dist)) * moveSpd * dt;
       }
+
+      this.enforceOutsideSpawnSanctuary(b.pos, 1.0);
 
       if (b.skillCooldown <= 0 && dist <= (b.spec.id === 'war-boss-darkness' ? 20 : 8.5)) {
         b.skillCooldown = 6.5;
         b.telegraphTimer = 1.05;
         b.telegraphPos.copy(targetPos);
+        this.enforceOutsideSpawnSanctuary(b.telegraphPos, 1.0);
         b.telegraphKind =
           b.spec.id === 'war-boss-destruction'
             ? 'lava-smash'
@@ -1703,7 +2141,10 @@ export class KingdomWarSystem {
           cb.combatVfx.spawnHitSparks(structure.pos, 'special', 0xff5a1f);
           this.damageNearestFriendly(b.pos, b.spec.lightDamage, b.spec.nameAr, 4.8, cb);
         } else {
-          this.damageNearestFriendly(b.pos, b.spec.lightDamage, b.spec.nameAr, 4.4, cb);
+          const hitFriendly = this.damageNearestFriendly(b.pos, b.spec.lightDamage, b.spec.nameAr, 4.4, cb);
+          if (!hitFriendly) {
+            cb.onAttackCitizen?.(b.pos, 4.4, 22);
+          }
         }
         cb.onBossSkillSound?.(b.spec.id);
       }
@@ -1727,7 +2168,9 @@ export class KingdomWarSystem {
       p.mesh.position.copy(p.pos);
       p.mesh.rotation.y += dt * 7;
 
-      const hit = this.damageNearestFriendly(p.pos, p.damage, 'قذيفة ظل بعيدة المدى', 1.25, cb);
+      const hit =
+        this.damageNearestFriendly(p.pos, p.damage, 'قذيفة ظل بعيدة المدى', 1.25, cb) ||
+        Boolean(cb.onAttackCitizen?.(p.pos, 1.35, 18).hit);
       if (hit || p.life <= 0) {
         p.active = false;
         p.mesh.visible = false;
@@ -1773,11 +2216,12 @@ export class KingdomWarSystem {
       if (this.state.warOutcomeProcessedWave !== wave) {
         this.state.warOutcomeProcessedWave = wave;
         this.state.phase = 'victory';
+        this.autoRearmTimer = wave === 1 ? 5.0 : 6.0;
         this.warResultBannerAr =
           wave === 2
-            ? 'نصر أسطوري! سحقت الموجة الثانية وحميت المملكة بالكامل!'
-            : 'تم صد الهجوم الأول بنجاح وحماية المملكة!';
-        this.resultBannerTimer = 8.0;
+            ? 'نصر أسطوري! سحقت الموجة الثانية! هجوم جديد سيبدأ قريباً!'
+            : 'تم صد الهجوم الأول بنجاح! الموجة الثانية تقترب خلال لحظات!';
+        this.resultBannerTimer = 6.0;
         cb.onGrantWarVictoryBonus(wave, wave === 2 ? 9000 : 5000, wave === 2 ? 12 : 6);
         cb.onWarHornSound?.();
         cb.onStateDirty();

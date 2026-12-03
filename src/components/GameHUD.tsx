@@ -65,6 +65,7 @@ interface GameHUDProps {
   onManualSave: () => void;
   onReturnToMenu: () => void;
   onSetWarGuardOrder?: (order: GuardOrder) => void;
+  onTriggerWarAttack?: () => void;
   worldModeLabel?: string | null;
   onOpenDeveloperStudio?: () => void;
 }
@@ -96,6 +97,7 @@ const GameHUDInner: React.FC<GameHUDProps> = ({
   onManualSave,
   onReturnToMenu,
   onSetWarGuardOrder,
+  onTriggerWarAttack,
   worldModeLabel,
   onOpenDeveloperStudio,
 }) => {
@@ -443,18 +445,48 @@ const GameHUDInner: React.FC<GameHUDProps> = ({
               )}
             </div>
 
-            {/* Top-Right Corner: Compact Menu Button + Dropdown */}
+            {/* Top-Right Corner: Real FPS Readout + Compact Menu Button + Dropdown */}
             <div dir="rtl" className="pointer-events-auto relative flex flex-col items-start">
-              <button
-                type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                aria-expanded={menuOpen}
-                title="القائمة"
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#12100d]/82 hover:bg-[#1e1a15] border border-[#d4a359]/40 text-[11px] font-bold text-[#f5f0e8] transition-colors cursor-pointer"
-              >
-                <Menu className="w-3.5 h-3.5 text-[#d4a359]" />
-                <span>القائمة</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((prev) => !prev)}
+                  aria-expanded={menuOpen}
+                  title="القائمة"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#12100d]/82 hover:bg-[#1e1a15] border border-[#d4a359]/40 text-[11px] font-bold text-[#f5f0e8] transition-colors cursor-pointer"
+                >
+                  <Menu className="w-3.5 h-3.5 text-[#d4a359]" />
+                  <span>القائمة</span>
+                </button>
+
+                {settings.showFps !== false && (
+                  <div
+                    dir="ltr"
+                    data-testid="fps-counter"
+                    className="pointer-events-none flex items-center gap-1 px-2 py-1.5 rounded-md bg-[#12100d]/82 border border-[#f5f0e8]/14 text-[11px] font-mono-tabular leading-none whitespace-nowrap"
+                  >
+                    <span
+                      className={`font-bold ${
+                        hud.fps <= 0
+                          ? 'text-[#b8ae9e]'
+                          : hud.fps >= 50
+                            ? 'text-[#74d69c]'
+                            : hud.fps >= 30
+                              ? 'text-[#f5b942]'
+                              : 'text-[#ff8a7a]'
+                      }`}
+                    >
+                      {hud.fps > 0 ? hud.fps : '--'}
+                    </span>
+                    <span className="text-[9px] font-semibold text-[#b8ae9e]">FPS</span>
+                    {hud.fps > 0 && hud.frameTimeMs > 0 && (
+                      <span className="hidden sm:inline text-[9px] text-[#8f8576]">
+                        · {hud.frameTimeMs.toFixed(1)}ms
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {menuOpen && (
                 <div className="absolute top-9 right-0 z-30 w-44 p-1 rounded-lg bg-[#12100d]/95 border border-[#f5f0e8]/15 shadow-xl flex flex-col gap-0.5">
@@ -622,7 +654,7 @@ const GameHUDInner: React.FC<GameHUDProps> = ({
             {!bossActive && !hud.inBossArena && hud.kingdomWar && (
               <div className="flex flex-col items-center gap-1 max-w-[92vw]">
                 {hud.kingdomWar.phase === 'countdown' && (
-                  <div className="px-3 py-1.5 rounded-lg bg-[#1c0f12]/90 border border-[#ef4444]/55 flex flex-wrap items-center justify-center gap-2 text-[11px] shadow-lg">
+                  <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-[#1c0f12]/92 border border-[#ef4444]/60 flex flex-wrap items-center justify-center gap-2 text-[11px] shadow-lg">
                     <Clock className="w-3.5 h-3.5 text-[#f87171] shrink-0" />
                     <span className="font-bold text-[#fecaca]">
                       تحذير: الهجوم {hud.kingdomWar.wave === 2 ? 'الثاني' : 'الأول'} على المملكة خلال
@@ -633,6 +665,16 @@ const GameHUDInner: React.FC<GameHUDProps> = ({
                     <span className="text-[#fca5a5]/80 hidden sm:inline">
                       · {hud.kingdomWar.monstersTotal} وحش و{hud.kingdomWar.bosses.filter((b) => !b.defeated).length} زعماء
                     </span>
+                    {onTriggerWarAttack && (
+                      <button
+                        type="button"
+                        onClick={onTriggerWarAttack}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#dc2626] hover:bg-[#ef4444] text-white text-[10px] font-extrabold cursor-pointer transition-colors"
+                      >
+                        <Sword className="w-3 h-3" />
+                        <span>بدء الهجوم الآن</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -714,6 +756,30 @@ const GameHUDInner: React.FC<GameHUDProps> = ({
                         </span>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {(hud.kingdomWar.phase === 'victory' || hud.kingdomWar.phase === 'liberated') && onTriggerWarAttack && (
+                  <div className="pointer-events-auto px-3 py-1.5 rounded-lg bg-[#121916]/92 border border-[#d4a359]/55 flex items-center justify-center gap-2.5 text-[11px] shadow-lg">
+                    <span className="font-bold text-[#bbf7d0]">
+                      {hud.kingdomWar.phase === 'liberated'
+                        ? 'تم تحرير المملكة بالكامل!'
+                        : hud.kingdomWar.wave === 1
+                          ? 'تم صد الموجة الأولى!'
+                          : 'تم صد جميع الموجات!'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onTriggerWarAttack}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-[#dc2626] hover:bg-[#ef4444] text-white text-[10px] font-extrabold cursor-pointer transition-colors"
+                    >
+                      <Sword className="w-3 h-3" />
+                      <span>
+                        {hud.kingdomWar.phase === 'victory' && hud.kingdomWar.wave === 1
+                          ? 'بدء الموجة الثانية الآن'
+                          : 'بدء هجوم جديد الآن'}
+                      </span>
+                    </button>
                   </div>
                 )}
 

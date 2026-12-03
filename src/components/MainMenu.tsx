@@ -9,7 +9,6 @@ interface MainMenuProps {
   collabSession: CollabSessionInfo | null;
   onContinue: () => void;
   onNewGame: () => void;
-  onOpenPrivateMap: () => void;
   onOpenDeveloperStudio: () => void;
   onOpenSettings: () => void;
 }
@@ -19,7 +18,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   collabSession,
   onContinue,
   onNewGame,
-  onOpenPrivateMap,
   onOpenDeveloperStudio,
   onOpenSettings,
 }) => {

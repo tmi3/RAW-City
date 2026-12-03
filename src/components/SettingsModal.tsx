@@ -118,11 +118,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          {/* Shadows & Hints Toggles */}
-          <div className="grid grid-cols-2 gap-4">
+          {/* Shadows, Hints & FPS Toggles */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               onClick={() => update('shadowsEnabled', !settings.shadowsEnabled)}
-              className="flex items-center justify-between px-4 py-2.5 bg-[#100e0c] border border-[#f5f0e8]/10 rounded-lg text-xs text-[#f5f0e8] cursor-pointer hover:border-[#f5f0e8]/25"
+              className="flex items-center justify-between px-3.5 py-2.5 bg-[#100e0c] border border-[#f5f0e8]/10 rounded-lg text-xs text-[#f5f0e8] cursor-pointer hover:border-[#f5f0e8]/25"
             >
               <span>الظلال الديناميكية</span>
               <span className={settings.shadowsEnabled ? 'text-[#d4a359] font-semibold' : 'text-[#7c7468]'}>
@@ -131,11 +131,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
             <button
               onClick={() => update('showControlHints', !settings.showControlHints)}
-              className="flex items-center justify-between px-4 py-2.5 bg-[#100e0c] border border-[#f5f0e8]/10 rounded-lg text-xs text-[#f5f0e8] cursor-pointer hover:border-[#f5f0e8]/25"
+              className="flex items-center justify-between px-3.5 py-2.5 bg-[#100e0c] border border-[#f5f0e8]/10 rounded-lg text-xs text-[#f5f0e8] cursor-pointer hover:border-[#f5f0e8]/25"
             >
               <span>تلميحات التحكم</span>
               <span className={settings.showControlHints ? 'text-[#d4a359] font-semibold' : 'text-[#7c7468]'}>
                 {settings.showControlHints ? 'ظاهرة' : 'مخفية'}
+              </span>
+            </button>
+            <button
+              onClick={() => update('showFps', !settings.showFps)}
+              className="flex items-center justify-between px-3.5 py-2.5 bg-[#100e0c] border border-[#f5f0e8]/10 rounded-lg text-xs text-[#f5f0e8] cursor-pointer hover:border-[#f5f0e8]/25"
+            >
+              <span>معدل الإطارات (FPS)</span>
+              <span className={settings.showFps ? 'text-[#74d69c] font-semibold' : 'text-[#7c7468]'}>
+                {settings.showFps ? 'ظاهر' : 'مخفي'}
               </span>
             </button>
           </div>

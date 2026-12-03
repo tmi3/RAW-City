@@ -34,6 +34,7 @@ import {
 import {
   COMMANDER_SUMMON_COST,
   KingdomWarSystem,
+  PLAYER_SPAWN_SANCTUARY,
   WarSimulationCallbacks,
 } from './kingdomWar';
 import { AtmosphereSystem } from './atmosphere';
@@ -106,7 +107,6 @@ import {
   GIANT_MAIN_SOURCE_ID,
   GIANT_SMALL_SOURCE_ID,
   ShadowSystem,
-  VARKON_BOSS_SOURCE_ID,
 } from './shadows';
 import {
   ArsenalChestObject,
@@ -364,9 +364,13 @@ export class RawCityEngine {
   private cachedDiscoveredIds: string[] = [];
   private hudMissionsDirty = true;
   private cachedCompletedMissionIds: string[] = [];
-  private fpsAccum = 0;
-  private fpsFrames = 0;
-  private currentFps = 60;
+  private readonly fpsFrameTimes = new Float64Array(512);
+  private fpsHead = 0;
+  private fpsSampleCount = 0;
+  private fpsLastSampleMs = 0;
+  private fpsLastUiRefreshMs = 0;
+  private currentFps = 0;
+  private currentFrameTimeMs = 0;
 
   constructor(
     container: HTMLElement,
@@ -811,6 +815,16 @@ export class RawCityEngine {
       },
       onCommanderSkillSound: () => this.audio.playCommanderWarCry(),
       onRebuildSound: () => this.audio.playWarRebuild(),
+      findNearestCitizen: (origin, maxRange) =>
+        this.npcs.findNearestAttackableCitizen(origin, maxRange, PLAYER_SPAWN_SANCTUARY),
+      onAttackCitizen: (attackerPos, range, damage) =>
+        this.npcs.applyMonsterAttackOnCitizen(
+          attackerPos,
+          range,
+          damage,
+          (pos) => this.combatVfx.spawnDefeatPuff(pos),
+          PLAYER_SPAWN_SANCTUARY,
+        ),
       onToast: (msgAr) => this.callbacks.onToast(msgAr),
       onStateDirty: () => {
         this.callbacks.onProgressChanged();
@@ -3507,6 +3521,17 @@ export class RawCityEngine {
     return this.war.isBlockedShop(shopType);
   }
 
+  public triggerKingdomAttackNow(): boolean {
+    this.audio.resume();
+    const started = this.war.triggerAttackNow(this.getWarCallbacks());
+    if (started) {
+      this.cameraShake = Math.max(this.cameraShake, 0.36);
+      this.callbacks.onProgressChanged();
+      this.emitHud();
+    }
+    return started;
+  }
+
   public setWarGuardOrder(order: GuardOrder): void {
     this.audio.resume();
     this.war.setGuardOrder(order);
@@ -3809,7 +3834,11 @@ export class RawCityEngine {
     const defFlat = this.getTotalDefense();
     const defPct = this.getDefensePercent();
     const afterPct = rawAmount * (1 - defPct / 100);
-    const mitigated = Math.max(3, Math.round(afterPct - defFlat * 0.6));
+    let mitigated = Math.max(3, Math.round(afterPct - defFlat * 0.6));
+    if (this.shadows.hasActiveGuardianNearPlayer(this.playerPos, 11)) {
+      mitigated = Math.max(2, Math.round(mitigated * 0.78));
+      this.combatVfx.spawnHitSparks(this.playerPos, 'normal', 0x8b5cf6);
+    }
     this.hp = Math.max(0, this.hp - mitigated);
     this.cameraShake = Math.max(this.cameraShake, 0.25);
     this.audio.playHurt();
@@ -4470,6 +4499,10 @@ export class RawCityEngine {
     if (!this.disposed) {
       cancelAnimationFrame(this.frameId);
       clearTimeout(this.frameId);
+      this.fpsHead = 0;
+      this.fpsSampleCount = 0;
+      this.fpsLastSampleMs = 0;
+      this.fpsLastUiRefreshMs = 0;
       this.clock = new THREE.Clock();
       this.startLoop();
     }
@@ -4500,16 +4533,9 @@ export class RawCityEngine {
       const delta = Math.min(rawDelta, 0.05);
       const elapsed = this.clock.elapsedTime;
 
-      this.fpsAccum += rawDelta;
-      this.fpsFrames++;
-      if (this.fpsAccum >= 0.5) {
-        this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
-        this.fpsAccum = 0;
-        this.fpsFrames = 0;
-      }
-
       this.stepSimulation(delta, elapsed);
       this.renderer.render(this.scene, this.camera);
+      this.recordRenderedFrame(performance.now());
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -4545,6 +4571,52 @@ export class RawCityEngine {
       }
     };
     this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private recordRenderedFrame(nowMs: number): void {
+    if (this.fpsLastSampleMs > 0 && nowMs - this.fpsLastSampleMs > 1500) {
+      this.fpsHead = 0;
+      this.fpsSampleCount = 0;
+      this.fpsLastUiRefreshMs = 0;
+    }
+    this.fpsLastSampleMs = nowMs;
+    const cap = this.fpsFrameTimes.length;
+    this.fpsFrameTimes[this.fpsHead] = nowMs;
+    this.fpsHead = (this.fpsHead + 1) % cap;
+    if (this.fpsSampleCount < cap) {
+      this.fpsSampleCount += 1;
+    }
+
+    if (this.fpsSampleCount < 2) return;
+
+    let samplesInWindow = 0;
+    let oldestInWindow = nowMs;
+    for (let i = 0; i < this.fpsSampleCount; i++) {
+      const idx = (this.fpsHead - 1 - i + cap) % cap;
+      const ts = this.fpsFrameTimes[idx];
+      if (nowMs - ts <= 1000) {
+        samplesInWindow += 1;
+        oldestInWindow = ts;
+      } else {
+        break;
+      }
+    }
+
+    const spanMs = nowMs - oldestInWindow;
+    if (samplesInWindow >= 2 && spanMs >= 120) {
+      if (this.currentFps === 0 || nowMs - this.fpsLastUiRefreshMs >= 250) {
+        const avgFrameMs = spanMs / (samplesInWindow - 1);
+        this.currentFps = Math.max(1, Math.round(1000 / avgFrameMs));
+        this.currentFrameTimeMs = Number(avgFrameMs.toFixed(1));
+        this.fpsLastUiRefreshMs = nowMs;
+      }
+    } else if (samplesInWindow === 1) {
+      const prevIdx = (this.fpsHead - 2 + cap) % cap;
+      const gapMs = Math.max(1, nowMs - this.fpsFrameTimes[prevIdx]);
+      this.currentFps = Math.max(1, Math.round(1000 / gapMs));
+      this.currentFrameTimeMs = Number(gapMs.toFixed(1));
+      this.fpsLastUiRefreshMs = nowMs;
+    }
   }
 
   private stepSimulation(delta: number, elapsed: number): void {
@@ -5431,8 +5503,10 @@ export class RawCityEngine {
       onBossDefeatStart: () => this.startBossDefeatCinematic(),
       onFloatingDamage: (pos, dmg, label, kind) => this.emitProjectedDamage(pos, dmg, label, kind),
       onShadowAttackSound: () => this.audio.playShadowAttack(),
-      findWarTarget: (origin, maxRange) =>
-        this.inBossArena ? null : this.war.getNearestCombatTarget(origin, maxRange),
+      findWarTarget: (origin, maxRange, playerPos) =>
+        this.inBossArena
+          ? null
+          : this.war.getPriorityCombatTarget(playerPos ?? this.playerPos, origin, maxRange),
       onHitWarTarget: (origin, range, damage, attackerPos, labelAr) => {
         if (this.inBossArena) return false;
         const res = this.war.applyPlayerOrShadowAoE(
@@ -5446,6 +5520,13 @@ export class RawCityEngine {
           4,
         );
         return res.hitsApplied > 0;
+      },
+      onShadowProtectHeal: (healedAmount) => {
+        if (this.hp > 0 && this.hp < this.maxHp) {
+          this.hp = Math.min(this.maxHp, this.hp + healedAmount);
+          this.combatVfx.spawnShadowHealingAura(this.playerPos);
+          this.emitHud();
+        }
       },
       onFoundingSummonCommand: () => {
         this.audio.playFoundingSummonCommand();
@@ -6253,6 +6334,7 @@ export class RawCityEngine {
       playerZ: Math.round(this.playerPos.z),
       headingDeg,
       fps: this.currentFps,
+      frameTimeMs: this.currentFrameTimeMs,
       isPointerLocked: this.isPointerLocked,
       nearStarterChest: !this.inBossArena && this.starterChest.isNear(this.playerPos),
       starterChestOpened: this.starterChest.isOpened(),

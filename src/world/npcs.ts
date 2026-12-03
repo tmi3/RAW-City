@@ -1891,6 +1891,93 @@ export class NpcManager {
     return best;
   }
 
+  public findNearestAttackableCitizen(
+    origin: THREE.Vector3,
+    maxRange: number,
+    avoidCenter?: { x: number; z: number; radius: number },
+  ): THREE.Vector3 | null {
+    let bestPos: THREE.Vector3 | null = null;
+    let bestDist = maxRange;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i];
+      if (a.isShopkeeper || a.protected || a.state === 'defeated') continue;
+      if (
+        avoidCenter &&
+        Math.hypot(a.position.x - avoidCenter.x, a.position.z - avoidCenter.z) < avoidCenter.radius
+      ) {
+        continue;
+      }
+      const d = Math.hypot(a.position.x - origin.x, a.position.z - origin.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPos = a.position;
+      }
+    }
+    return bestPos;
+  }
+
+  public applyMonsterAttackOnCitizen(
+    attackerPos: THREE.Vector3,
+    range: number,
+    damage: number,
+    onDefeatVfx: (pos: THREE.Vector3) => void,
+    avoidCenter?: { x: number; z: number; radius: number },
+  ): { hit: boolean; hitPos: THREE.Vector3 | null; appliedDamage: number } {
+    let target: NpcActor | null = null;
+    let bestDist = range;
+    for (let i = 0; i < this.actors.length; i++) {
+      const a = this.actors[i];
+      if (a.isShopkeeper || a.protected || a.state === 'defeated') continue;
+      if (
+        avoidCenter &&
+        Math.hypot(a.position.x - avoidCenter.x, a.position.z - avoidCenter.z) < avoidCenter.radius
+      ) {
+        continue;
+      }
+      const d = Math.hypot(a.position.x - attackerPos.x, a.position.z - attackerPos.z);
+      if (d <= bestDist) {
+        bestDist = d;
+        target = a;
+      }
+    }
+    if (!target) {
+      return { hit: false, hitPos: null, appliedDamage: 0 };
+    }
+
+    const cappedDamage = Math.max(8, Math.min(24, Math.round(damage * 0.65)));
+    this.applyHit(
+      target,
+      cappedDamage,
+      attackerPos,
+      'other',
+      () => {},
+      onDefeatVfx,
+    );
+
+    // Alert nearby citizens to flee from the monster
+    for (let i = 0; i < this.actors.length; i++) {
+      const other = this.actors[i];
+      if (other.isShopkeeper || other.state === 'defeated' || other === target) continue;
+      const d = Math.hypot(other.position.x - attackerPos.x, other.position.z - attackerPos.z);
+      if (d < 9.5) {
+        const fx = other.position.x - attackerPos.x;
+        const fz = other.position.z - attackerPos.z;
+        const fl = Math.max(0.1, Math.hypot(fx, fz));
+        other.knockVelX += (fx / fl) * 2.2;
+        other.knockVelZ += (fz / fl) * 2.2;
+        other.state = 'react';
+        other.stateTimer = 2.4;
+        other.browMood = 'alert';
+        if (!other.speechText) {
+          other.speechText = 'النجدة! الوحوش تهاجم المدينة!';
+          other.speechTimer = 2.5;
+        }
+      }
+    }
+
+    return { hit: true, hitPos: target.position, appliedDamage: cappedDamage };
+  }
+
   public findTalkTarget(playerPos: THREE.Vector3): NpcActor | null {
     let best: NpcActor | null = null;
     let bestDist = 2.9;
@@ -2209,7 +2296,12 @@ export class NpcManager {
 
     actor.state = 'react';
     actor.stateTimer = 2.4;
-    actor.speechText = 'توقّف! لماذا تهاجم المدنيين؟';
+    actor.speechText =
+      cause === 'player'
+        ? 'توقّف! لماذا تهاجم المدنيين؟'
+        : Math.random() > 0.5
+          ? 'النجدة! الوحوش تهاجمنا!'
+          : 'أنقذونا! المدينة تتعرض لهجوم!';
     actor.speechTimer = 2.5;
     return { hitApplied: true, defeatedNow: false };
   }

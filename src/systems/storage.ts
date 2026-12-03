@@ -36,12 +36,13 @@ export const DEFAULT_SETTINGS: GameSettings = {
   ambientVolume: 0.65,
   timeOfDay: 'golden',
   showControlHints: true,
+  showFps: true,
   controlMode: 'auto',
 };
 
 export const STARTING_POSITION = { x: 0, y: 0.12, z: 16 };
 
-export const WAR_COUNTDOWN_DURATION_MS = 2 * 60 * 60 * 1000;
+export const WAR_COUNTDOWN_DURATION_MS = 4 * 1000;
 
 export function createDefaultKingdomWarState(nowMs = Date.now()): KingdomWarSaveState {
   return {
@@ -52,7 +53,7 @@ export function createDefaultKingdomWarState(nowMs = Date.now()): KingdomWarSave
     defeatedBossIds: [],
     bossExtractionAttemptedIds: [],
     bossRewardClaimedIds: [],
-    guardOrder: 'defend',
+    guardOrder: 'protect_player',
     commanderSummoned: false,
     commanderLevel: 1,
     commanderRank: 'S',
@@ -119,6 +120,7 @@ export function loadSettings(): GameSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      showFps: parsed.showFps ?? DEFAULT_SETTINGS.showFps,
       controlMode: parsed.controlMode ?? 'auto',
     };
   } catch {
@@ -399,7 +401,7 @@ function normalizeKingdomWarState(raw: unknown): KingdomWarSaveState {
     guardOrder:
       typeof r.guardOrder === 'string' && VALID_GUARD_ORDERS.has(r.guardOrder as GuardOrder)
         ? (r.guardOrder as GuardOrder)
-        : 'defend',
+        : 'protect_player',
     commanderSummoned: Boolean(r.commanderSummoned),
     commanderLevel:
       typeof r.commanderLevel === 'number' && Number.isFinite(r.commanderLevel)

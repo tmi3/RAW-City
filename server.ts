@@ -127,6 +127,25 @@ function sanitizePatch(raw: unknown): MapDraftPatch {
   };
 }
 
+function normalizeImportedMap(incoming: CustomMapData, fallback: CustomMapData): CustomMapData {
+  const env = incoming.environment && typeof incoming.environment === 'object' ? incoming.environment : fallback.environment;
+  return {
+    ...fallback,
+    ...incoming,
+    environment: {
+      timeOfDayOverride: env.timeOfDayOverride ?? null,
+      welcomeBannerAr: typeof env.welcomeBannerAr === 'string' ? env.welcomeBannerAr : fallback.environment.welcomeBannerAr,
+      atmosphereAccentHex: typeof env.atmosphereAccentHex === 'string' ? env.atmosphereAccentHex : fallback.environment.atmosphereAccentHex,
+      spawnPoint: env.spawnPoint ?? null,
+    },
+    buildings: Array.isArray(incoming.buildings) ? incoming.buildings : [],
+    npcs: Array.isArray(incoming.npcs) ? incoming.npcs : [],
+    enemies: Array.isArray(incoming.enemies) ? incoming.enemies : [],
+    quests: Array.isArray(incoming.quests) ? incoming.quests : [],
+    assets: Array.isArray(incoming.assets) ? incoming.assets : [],
+  };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -234,7 +253,7 @@ async function startServer() {
         req.session?.playerKey || req.session?.sub || 'unknown';
       const compoundKey = `${store.publishedMap.mapId}::${sanitizePlayerKey(keySource)}`;
       const incomingSave = req.body?.save;
-      if (!incomingSave || typeof incomingSave !== 'object') {
+      if (!incomingSave || typeof incomingSave !== 'object' || Array.isArray(incomingSave)) {
         res.status(400).json({ error: 'بيانات حفظ اللاعب غير صالحة' });
         return;
       }
@@ -1153,6 +1172,7 @@ async function startServer() {
         createdAt: Date.now(),
         snapshot: structuredClone(store.publishedMap),
       });
+      if (store.backups.length > 40) store.backups = store.backups.slice(0, 40);
 
       const restored: CustomMapData = {
         ...structuredClone(backup.snapshot),
@@ -1233,10 +1253,20 @@ async function startServer() {
         return;
       }
 
-      const repoOwner = (req.body?.repoOwner ?? store.github.repoOwner).trim();
-      const repoName = (req.body?.repoName ?? store.github.repoName).trim();
-      const branch = (req.body?.branch ?? store.github.branch ?? 'main').trim();
-      const mapFilePath = (req.body?.mapFilePath ?? store.github.mapFilePath ?? 'raw-city-map.json').trim();
+      const repoOwner = (
+        typeof req.body?.repoOwner === 'string' ? req.body.repoOwner : store.github.repoOwner
+      ).trim();
+      const repoName = (
+        typeof req.body?.repoName === 'string' ? req.body.repoName : store.github.repoName
+      ).trim();
+      const branch = (
+        typeof req.body?.branch === 'string' ? req.body.branch : store.github.branch || 'main'
+      ).trim();
+      const mapFilePath = (
+        typeof req.body?.mapFilePath === 'string'
+          ? req.body.mapFilePath
+          : store.github.mapFilePath || 'raw-city-map.json'
+      ).trim();
 
       const err = validateGitHubTarget({ repoOwner, repoName, branch, mapFilePath });
       if (err) {
@@ -1292,8 +1322,9 @@ async function startServer() {
             createdAt: Date.now(),
             snapshot: structuredClone(store.workingDraft),
           });
+          if (store.backups.length > 40) store.backups = store.backups.slice(0, 40);
           store.workingDraft = {
-            ...remote.remoteMap,
+            ...normalizeImportedMap(remote.remoteMap, store.workingDraft),
             revision: Math.max(store.workingDraft.revision + 1, remote.remoteMap.revision),
           };
           store.github.lastSyncedSha = remote.sha;
@@ -1456,9 +1487,10 @@ async function startServer() {
         createdAt: Date.now(),
         snapshot: structuredClone(store.workingDraft),
       });
+      if (store.backups.length > 40) store.backups = store.backups.slice(0, 40);
 
       store.workingDraft = {
-        ...incoming,
+        ...normalizeImportedMap(incoming, store.workingDraft),
         revision: Math.max(store.workingDraft.revision + 1, incoming.revision),
       };
       appendAudit(
@@ -1493,7 +1525,8 @@ async function startServer() {
   };
 
   app.get('/downloads/:artifact', (req, res) => {
-    const entry = downloadArtifacts[req.params.artifact];
+    const key = req.params.artifact;
+    const entry = Object.hasOwn(downloadArtifacts, key) ? downloadArtifacts[key] : undefined;
     if (!entry) {
       res.status(404).json({ error: 'Artifact not found' });
       return;
